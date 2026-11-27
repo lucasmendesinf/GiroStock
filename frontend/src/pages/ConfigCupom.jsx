@@ -41,6 +41,34 @@ function CampoImpressora({ valor, onChange }) {
   );
 }
 
+// Passo a passo para imprimir direto na impressora padrao, sem a janela de impressao do Chrome.
+// O navegador nao deixa nenhum site pular essa janela: quem libera e o proprio Chrome, com a opcao --kiosk-printing no atalho.
+const DESTINO_CHROME = '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --kiosk-printing';
+function AjudaImpressaoDireta({ impressaoSeparada }) {
+  const toast = useToast();
+  async function copiar() {
+    try { await navigator.clipboard.writeText(DESTINO_CHROME); toast.sucesso('Copiado. Cole no campo "Destino" do atalho do Chrome.'); } catch { toast.erro('Não deu para copiar: selecione o texto e copie com Ctrl+C.'); }
+  }
+  return (
+    <details className="ajuda-impressao">
+      <summary>🖨 Imprimir direto na impressora, sem a janela de impressão (Google Chrome)</summary>
+      <p className="form-hint">O Chrome sempre mostra a janela para escolher a impressora: nenhum site consegue pular essa janela sozinho. Dá para desligá-la no próprio Chrome do caixa, uma vez só (é o mesmo Chrome de sempre, com os mesmos favoritos e logins):</p>
+      <ol>
+        <li>Deixe a impressora do cupom como <b>impressora padrão do Windows</b>: Configurações → Bluetooth e dispositivos → Impressoras → escolha a térmica → <b>Definir como padrão</b>. Desligue "Permitir que o Windows gerencie a impressora padrão".</li>
+        <li><b>Feche o Chrome por completo</b> (se o ícone dele continuar perto do relógio: botão direito → Sair).</li>
+        <li>Clique com o botão direito no atalho do Chrome que o caixa usa → <b>Propriedades</b>. Se ele estiver fixado na barra de tarefas: botão direito no ícone → botão direito em "Google Chrome" → Propriedades.</li>
+        <li>No campo <b>Destino</b>, no final (depois das aspas), acrescente um espaço e <code>--kiosk-printing</code>. Fica assim:
+          <div className="ajuda-impressao-cmd"><code>{DESTINO_CHROME}</code><button type="button" className="btn-link" onClick={copiar}>Copiar</button></div>
+        </li>
+        <li>Clique em OK e abra o Chrome <b>por esse atalho</b>.</li>
+        <li>Aqui embaixo, ligue <b>"Imprimir o cupom automaticamente ao finalizar a venda"</b> e salve. Pronto: ao finalizar a venda o cupom sai sozinho, sem clicar em nada.</li>
+      </ol>
+      <p className="form-hint"><b>Bom saber:</b> com essa opção, tudo o que for impresso nesse Chrome vai direto para a impressora padrão (não só o GiroStock). Se o Chrome for aberto por outro ícone sem a opção, a janela volta a aparecer. Se o cupom sair com margem ou cortado, ajuste a largura do papel aqui (58 ou 80 mm).</p>
+      {impressaoSeparada && <p className="form-hint" style={{ color: 'var(--warn)' }}>⚠ Esta loja manda cada via para uma impressora diferente. Na impressão direta tudo sai na impressora padrão: cupom, comanda e senha vão para a mesma impressora.</p>}
+    </details>
+  );
+}
+
 // Configuracao do cupom do cliente, da comanda da cozinha e da senha do cliente de uma loja, com previa ao vivo.
 export default function ConfigCupom({ loja, onClose, onSalvo }) {
   const { user } = useAuth();
@@ -82,6 +110,7 @@ export default function ConfigCupom({ loja, onClose, onSalvo }) {
         <button type="button" className={aba === 'senha' ? 'ativo' : ''} onClick={() => setAba('senha')}>Senha do cliente</button>
       </div>
       <Opcao rotulo="Imprimir cada via em uma impressão separada (permite mandar o cupom, a comanda e a senha para impressoras diferentes)" valor={cfg.geral.impressao_separada} onChange={(v) => setCfg({ ...cfg, geral: { ...cfg.geral, impressao_separada: v } })} />
+      <AjudaImpressaoDireta impressaoSeparada={cfg.geral.impressao_separada} />
 
       <div className="config-cupom" style={{ marginTop: 12 }}>
         <div className="form-stack">

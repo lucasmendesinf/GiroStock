@@ -232,9 +232,11 @@ const codigoPdv = (p) => String(p.codigo_ifood || p.codigo_interno || '').trim()
 
 async function categoriaNoIfood(integ, token, chave, nome, existentes) {
   const ja = (await db().query(`SELECT categoria_ifood_id FROM ifood_categorias WHERE integracao_id = $1 AND chave = $2`, [integ.id, chave])).rows[0];
-  if (ja) return ja.categoria_ifood_id;
+  // Guardada e ainda no iFood: usa. Se a lista do iFood veio e ela nao esta mais la (apagada no portal), cria/reaproveita de novo.
+  if (ja && (existentes === null || existentes.some((c) => c.id === ja.categoria_ifood_id))) return ja.categoria_ifood_id;
+  const lista = existentes || [];
   // categoria com o mesmo nome ja no iFood (criada a mao no portal): usa ela
-  const igual = existentes.find((c) => String(c.nome || '').trim().toLowerCase() === nome.trim().toLowerCase());
+  const igual = lista.find((c) => String(c.nome || '').trim().toLowerCase() === nome.trim().toLowerCase());
   const id = igual ? igual.id : (await api.criarCategoria(token, integ.merchant_id, nome)).id;
   if (!id) throw new HttpError(502, `o iFood não devolveu o id da categoria "${nome}"`);
   await db().query(
@@ -267,8 +269,9 @@ async function enviarCardapio(user, integ, ids = null) {
   const token = await tokenDa(integ);
   const infoPreco = await precos.infoDePrecoDaLoja(db(), integ.tenant_id, integ.location_id, prods.map((p) => ({ id: p.id, preco_venda: p.preco_venda })));
   const disp = new Map((await calcularDisponibilidade(integ)).filter((x) => x.tipo === 'item').map((x) => [x.id, x.status]));
-  const existentes = await api.categorias(token, integ.merchant_id).catch(() => []);
-  const noIfoodPorCodigo = new Map(existentes.flatMap((c) => c.itens || []).filter((i) => i.codigo && i.id).map((i) => [i.codigo, i]));
+  // null = nao deu para ler a lista do iFood (ai confia nas categorias guardadas)
+  const existentes = await api.categorias(token, integ.merchant_id).catch(() => null);
+  const noIfoodPorCodigo = new Map((existentes || []).flatMap((c) => c.itens || []).filter((i) => i.codigo && i.id).map((i) => [i.codigo, i]));
   const resultado = [];
   // codigos repetidos nao podem ir (o iFood exige externalCode unico por loja)
   const vistos = new Map();

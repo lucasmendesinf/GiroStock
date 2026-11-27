@@ -46,6 +46,8 @@ const MAS = await tokenDoMasterComDoisFatores(B, 'e2e.ifood.master@girostock.loc
 const A = (await api('POST', '/auth/login', { email: 'admin@girostock.local', senha: 'admin123' })).j.token;
 check('login do Master e do administrador do seed', !!MAS && !!A);
 const empresa = (await prod.query(`SELECT tenant_id FROM users WHERE email = 'admin@girostock.local'`)).rows[0].tenant_id;
+// Independente da ordem das suites: o modulo comeca SEM ajuste da empresa (outra suite pode ter deixado ligado).
+await prod.query(`UPDATE tenants SET recursos = COALESCE(recursos, '{}'::jsonb) - 'delivery_apps' WHERE id = $1`, [empresa]);
 const L = Object.fromEntries((await api('GET', '/locations', null, A)).j.map((l) => [l.nome, l.id]));
 const produtos = (await api('GET', '/products', null, A)).j;
 const REFRI = produtos.find((p) => p.codigo_interno === 'PRD-0001');

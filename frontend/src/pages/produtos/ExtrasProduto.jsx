@@ -70,7 +70,7 @@ export function DisponibilidadeCombo({ disp }) {
 
 export function ComboEditor({ itens, setItens, produtos, proprioId, locais = [], insumos = [] }) {
   const insumosPorId = new Map(insumos.map((x) => [x.id, x]));
-  const disp = combosPossiveis(itens, produtos, locais, insumosPorId);
+  const disp = combosPossiveis(itens, produtos, locais.filter((l) => l.ativo !== false), insumosPorId);
   const dispPorProduto = new Map(disp.linhas.map((l) => [l.product_id, l]));
   const elegiveis = produtos.filter((p) => p.ativo && !p.e_combo && p.id !== proprioId && !itens.some((i) => i.product_id === p.id));
   const linhas = linhasDoCombo(itens, produtos);

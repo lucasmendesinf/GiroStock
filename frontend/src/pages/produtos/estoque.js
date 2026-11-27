@@ -9,7 +9,7 @@ export function darPara(ficha, insumosPorId) {
     const insumo = insumosPorId.get(item.ingredient_id);
     const disponivel = insumo ? Number(insumo.saldo_total) : 0;
     const q = Number(item.quantidade_por_unidade);
-    menor = Math.min(menor, q > 0 ? Math.floor(disponivel / q) : 0);
+    menor = Math.min(menor, q > 0 ? Math.floor(disponivel / q + 1e-9) : 0); // 1e-9: 1,2 / 0,15 da 7,999... em ponto flutuante
   }
   return Number.isFinite(menor) ? menor : 0;
 }
@@ -29,7 +29,12 @@ export function minimoNaLoja(p, locationId) {
 }
 
 // { cls: 'ok' | 'warn' | 'err', txt, dara }  (dara = so para produto composto)
-export function situacaoProduto(p, insumosPorId) {
+// ctx (opcional): { produtos, locais } para o combo: "da para N" combos com o estoque das lojas.
+export function situacaoProduto(p, insumosPorId, ctx) {
+  if (p.e_combo && ctx) {
+    const dara = combosPossiveis(p.combo || [], ctx.produtos, ctx.locais, insumosPorId).total;
+    return { cls: dara === 0 ? 'err' : dara <= 3 ? 'warn' : 'ok', txt: `dá para ${dara}`, dara };
+  }
   if (p.tem_ficha_tecnica) {
     const dara = darPara(p.ficha, insumosPorId);
     if (dara === 0) return { cls: 'err', txt: 'falta insumo', dara };
@@ -63,7 +68,7 @@ function unidadesNaLoja(p, locationId, insumosPorId) {
     let menor = Infinity;
     for (const f of p.ficha) {
       const q = Number(f.quantidade_por_unidade);
-      menor = Math.min(menor, q > 0 ? Math.floor(insumoNaLoja(insumosPorId.get(f.ingredient_id), locationId) / q) : 0);
+      menor = Math.min(menor, q > 0 ? Math.floor(insumoNaLoja(insumosPorId.get(f.ingredient_id), locationId) / q + 1e-9) : 0);
     }
     return Number.isFinite(menor) ? menor : 0;
   }

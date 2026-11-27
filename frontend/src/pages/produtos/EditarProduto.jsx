@@ -11,6 +11,7 @@ import { temModulo, podeAcessar } from '../../utils/permissions.js';
 import PrecosLoja, { estadoInicialPrecos, precosDoServidor, payloadDePrecos, validarPrecos } from './PrecosLoja.jsx';
 import ConversaoInsumo, { estadoInicialConversao, conversaoDoServidor, payloadDeConversao, validarConversao } from './ConversaoInsumo.jsx';
 import { enviarImagem } from '../../utils/imagem';
+import BuscarImagemEan from './BuscarImagemEan.jsx';
 
 const numeroParaCampo = (n) => String(n).replace('.', ',');
 function IconeImagem() {
@@ -170,6 +171,10 @@ export default function EditarProduto({ productId, categories, suppliers, ingred
     const arquivo = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!arquivo) return;
+    await enviarArquivoImagem(arquivo);
+  }
+
+  async function enviarArquivoImagem(arquivo) {
     setImagemEnviando(true);
     try {
       const r = await enviarImagem(arquivo, 800, `/api/products/${p.id}/imagem`);
@@ -210,6 +215,7 @@ export default function EditarProduto({ productId, categories, suppliers, ingred
               <input type="file" accept="image/jpeg,image/png,image/webp" onChange={trocarImagem} disabled={imagemEnviando} />
             </label>
             {p.imagem_url && <button type="button" className="btn-link perigo" onClick={removerImagem} disabled={imagemEnviando}>Remover</button>}
+            <BuscarImagemEan barcode={form.barcode} desabilitado={imagemEnviando} onUsar={enviarArquivoImagem} />
           </div>
         </div>
 

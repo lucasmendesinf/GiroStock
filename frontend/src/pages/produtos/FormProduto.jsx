@@ -12,6 +12,7 @@ import { temModulo, podeAcessar } from '../../utils/permissions.js';
 import PrecosLoja, { estadoInicialPrecos, payloadDePrecos, validarPrecos } from './PrecosLoja.jsx';
 import ConversaoInsumo, { estadoInicialConversao, payloadDeConversao, validarConversao } from './ConversaoInsumo.jsx';
 import { enviarImagem } from '../../utils/imagem';
+import BuscarImagemEan from './BuscarImagemEan.jsx';
 
 // Cadastro de produto: so os dados do produto. O saldo nao e cadastrado aqui (depois de salvar,
 // o icone de caixa da lista trata o estoque). Produto controlado por insumos (lanche / receita)
@@ -144,6 +145,7 @@ export default function FormProduto({ categories, suppliers, ingredients, produc
               <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setFoto(e.target.files && e.target.files[0] || null)} />
             </label>
             {foto && <button type="button" className="btn-link perigo" onClick={() => setFoto(null)}>Remover seleção</button>}
+            <BuscarImagemEan barcode={form.barcode} onUsar={(f) => setFoto(f)} />
             {fotoPreview && <img className="es-imagem-preview" src={fotoPreview} alt="Prévia da imagem do produto" />}
           </Field>}
           <Field label="Categoria *">

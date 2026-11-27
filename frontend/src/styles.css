@@ -2107,3 +2107,8 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 @media (max-width: 480px) {
   .pdv-misto-add { align-self: stretch; }
 }
+
+/* ---- Busca de imagem pelo EAN ---- */
+.ean-img { margin-top: 6px; }
+.ean-img-previa { display: flex; gap: 12px; align-items: flex-start; margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-alt); }
+.ean-img-previa img { width: 96px; height: 96px; object-fit: contain; border-radius: 8px; background: #fff; flex: none; }

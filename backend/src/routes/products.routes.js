@@ -13,6 +13,8 @@ const precos = require('../services/precos');
 const precosCadastro = require('../services/precosCadastro');
 const conversao = require('../services/conversao');
 const lotes = require('../services/lotes');
+const imagemEan = require('../services/imagemEan');
+const { limitar } = require('../utils/limitador');
 const { gerarCodigoBarrasInterno } = require('../services/codigoBarras');
 
 const router = express.Router();
@@ -277,6 +279,13 @@ router.delete('/products/:id/imagem', requireArea('Estoque'), requireArea('Edita
     await logAudit(pool, { tenantId: req.user.tenantId, usuarioId: req.user.id, acao: 'produto_imagem_remover', recurso: 'products', recursoId: produto.id, detalhes: { nome: produto.nome } });
   }
   res.status(204).end();
+});
+
+// Busca de imagem pelo EAN (Open Food Facts e, se configurado, Cosmos). So le: quem confirma e usa a imagem e o usuario, pelo upload normal.
+router.get('/products/imagem-por-ean', requireArea('Estoque'), limitar('imagem-ean', 30, 5 * 60 * 1000), async (req, res) => {
+  const ean = String(req.query.ean || '').replace(/D/g, '');
+  if (!isValidBarcode(ean)) throw new HttpError(400, 'informe o código de barras (8 a 14 dígitos)');
+  res.json({ ...(await imagemEan.imagemPorEan(ean)), fontes: imagemEan.status() });
 });
 
 // Sugestao de codigo de barras interno (EAN-13, prefixo 2) para o combo novo. E so uma sugestao: a unicidade e conferida de novo ao salvar.

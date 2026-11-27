@@ -229,7 +229,8 @@ router.get('/sales', requireArea('Vendas'), async (req, res) => {
   const { params, where } = filtrosVendas(req);
   const { rows } = await pool.query(
     `SELECT s.id, s.numero, s.criado_em, u.nome AS operador_nome, COALESCE(t.nome, 'Loja virtual (site)') AS terminal_nome, l.nome AS location_nome,
-            s.forma_pagamento, s.subtotal, s.desconto, s.total, s.status
+            s.forma_pagamento, s.subtotal, s.desconto, s.total, s.status,
+            (SELECT COUNT(*)::int FROM v_sale_pagamentos vp WHERE vp.sale_id = s.id) AS qtd_formas
      FROM sales s
      JOIN users u ON u.id = s.operador_id
      LEFT JOIN terminals t ON t.id = s.terminal_id

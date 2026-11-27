@@ -191,7 +191,7 @@ function AbaVendas({ query, onAbrirVenda }) {
       } while (offset < total);
       baixarCsv(nomeCsv('vendas', query),
         ['Nº', 'Pedido', 'Data/hora', 'Operador', 'Loja', 'PDV', 'Pagamento', 'Desconto (R$)', 'Total (R$)', 'Situação', 'Motivo do cancelamento'],
-        todas.map((h) => [h.numero, h.numero_pedido ?? '', dataHora(h.criado_em), h.operador_nome, h.location_nome, h.terminal_nome, FORMA_PAGAMENTO[h.forma_pagamento] || h.forma_pagamento,
+        todas.map((h) => [h.numero, h.numero_pedido ?? '', dataHora(h.criado_em), h.operador_nome, h.location_nome, h.terminal_nome, h.qtd_formas > 1 ? 'Misto' : (FORMA_PAGAMENTO[h.forma_pagamento] || h.forma_pagamento),
           numeroCsv(h.desconto), numeroCsv(h.total), h.status === 'cancelada' ? 'Cancelada' : 'Concluída', h.motivo_cancelamento || '']));
       toast.sucesso(`${todas.length} venda(s) exportada(s).`);
     } catch (err) { toast.erro(err); } finally { setExportando(false); }
@@ -257,7 +257,7 @@ function AbaVendas({ query, onAbrirVenda }) {
                   <td>{dataHora(h.criado_em)}</td>
                   <td className="col-opcional">{h.operador_nome}</td>
                   <td className="col-opcional">{h.location_nome}<div className="celula-sub">{h.terminal_nome}</div></td>
-                  <td className="col-opcional">{FORMA_PAGAMENTO[h.forma_pagamento]}</td>
+                  <td className="col-opcional">{h.qtd_formas > 1 ? 'Misto' : FORMA_PAGAMENTO[h.forma_pagamento]}</td>
                   <td className="num">{brl(h.total)}{Number(h.desconto) > 0 && <div className="celula-sub">desc. {brl(h.desconto)}</div>}</td>
                   <td>{h.status === 'cancelada' ? <span className="badge-cancelada" title={h.motivo_cancelamento || ''}>Cancelada</span> : 'Concluída'}</td>
                 </tr>
@@ -384,7 +384,8 @@ function DetalheVenda({ id, onClose, onImprimir, onCancelada }) {
       <div className="pagamento-resumo">
         <div><span>Subtotal</span><span>{brl(venda.subtotal)}</span></div>
         {Number(venda.desconto) > 0 && <div><span>Desconto</span><span>− {brl(venda.desconto)}</span></div>}
-        <div className="pagamento-total"><span>Total · {FORMA_PAGAMENTO[venda.forma_pagamento]}</span><strong>{brl(venda.total)}</strong></div>
+        <div className="pagamento-total"><span>Total{venda.pagamentos && venda.pagamentos.length > 1 ? '' : ` · ${FORMA_PAGAMENTO[venda.forma_pagamento]}`}</span><strong>{brl(venda.total)}</strong></div>
+        {venda.pagamentos && venda.pagamentos.length > 1 && venda.pagamentos.map((p, i) => <div key={i}><span>{FORMA_PAGAMENTO[p.forma]}</span><span>{brl(p.valor)}</span></div>)}
         {venda.troco !== null && <div><span>Recebido / troco</span><span>{brl(venda.valor_recebido)} / {brl(venda.troco)}</span></div>}
       </div>
 

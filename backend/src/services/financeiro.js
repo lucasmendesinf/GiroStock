@@ -62,24 +62,29 @@ async function vendasRecebiveis(db, tenantId, { de, ate, locationId = null }) {
   const { rows } = await db.query(
     `WITH v AS (
        SELECT vp.valor AS total, s.id AS venda_id, (s.criado_em AT TIME ZONE '${FUSO}')::date AS dia,
+              vp.forma_id, vp.taxa_valor, fp.nome AS forma_nome, fp.prazo_dias AS forma_prazo,
               CASE WHEN vp.forma = 'online'
                    THEN COALESCE((SELECT CASE WHEN o.origem = '99food' THEN '99food' WHEN o.origem = 'loja_virtual' THEN 'loja_virtual' ELSE 'ifood' END FROM orders o WHERE o.sale_id = s.id LIMIT 1), 'ifood')
+                   WHEN vp.forma IN ('voucher', 'outro') THEN 'fp:' || vp.forma_id::text
                    ELSE vp.forma::text END AS forma
-       FROM sales s JOIN v_sale_pagamentos vp ON vp.sale_id = s.id
+       FROM sales s JOIN v_sale_pagamentos vp ON vp.sale_id = s.id LEFT JOIN formas_pagamento fp ON fp.id = vp.forma_id
        WHERE s.tenant_id = $1 AND s.status = 'concluida' AND ($4::uuid IS NULL OR s.location_id = $4)
          AND s.criado_em >= (($2::date - 366)::timestamp AT TIME ZONE '${FUSO}')
          AND s.criado_em < (($3::date + 1)::timestamp AT TIME ZONE '${FUSO}')
      )
-     SELECT (v.dia + COALESCE(f.prazo_dias, 0))::text AS data, v.forma, f.conta_id,
+     -- taxa: a gravada na venda (formas cadastradas, inclui a taxa fixa); vendas antigas: a % do Financeiro, como antes.
+     -- prazo: voucher/outro usam o da forma cadastrada; as demais, o do Financeiro.
+     SELECT (v.dia + COALESCE(CASE WHEN v.forma LIKE 'fp:%' THEN v.forma_prazo END, f.prazo_dias, 0))::text AS data, v.forma, f.conta_id,
+            MAX(v.forma_nome) AS forma_nome,
             SUM(v.total)::numeric(14,2) AS bruto,
-            SUM(round(v.total * COALESCE(f.taxa_pct, 0) / 100, 2))::numeric(14,2) AS taxa,
+            SUM(CASE WHEN v.forma_id IS NOT NULL THEN v.taxa_valor ELSE round(v.total * COALESCE(f.taxa_pct, 0) / 100, 2) END)::numeric(14,2) AS taxa,
             COUNT(DISTINCT v.venda_id)::int AS vendas
      FROM v LEFT JOIN fin_formas_recebimento f ON f.tenant_id = $1 AND f.forma = v.forma
-     WHERE v.dia + COALESCE(f.prazo_dias, 0) BETWEEN $2::date AND $3::date
+     WHERE v.dia + COALESCE(CASE WHEN v.forma LIKE 'fp:%' THEN v.forma_prazo END, f.prazo_dias, 0) BETWEEN $2::date AND $3::date
      GROUP BY 1, 2, 3 ORDER BY 1, 2`,
     [tenantId, de, ate, locationId]
   );
-  return rows.map((r) => ({ ...r, bruto: Number(r.bruto), taxa: Number(r.taxa), liquido: Number((Number(r.bruto) - Number(r.taxa)).toFixed(2)), nome: NOME_FORMA[r.forma] || r.forma }));
+  return rows.map((r) => ({ ...r, bruto: Number(r.bruto), taxa: Number(r.taxa), liquido: Number((Number(r.bruto) - Number(r.taxa)).toFixed(2)), nome: r.forma_nome && r.forma.startsWith('fp:') ? r.forma_nome : NOME_FORMA[r.forma] || r.forma }));
 }
 
 // Saldo de cada conta: saldo inicial + o que entrou e saiu nela desde a data do saldo inicial ate hoje
@@ -172,7 +177,7 @@ async function resultado(db, tenantId, mes, { locationId = null } = {}) {
   )).rows[0];
   // taxas das vendas do mes (pela data da venda)
   const taxas = (await db.query(
-    `SELECT COALESCE(SUM(round(vp.valor * COALESCE(f.taxa_pct, 0) / 100, 2)), 0) AS v
+    `SELECT COALESCE(SUM(CASE WHEN vp.forma_id IS NOT NULL THEN vp.taxa_valor ELSE round(vp.valor * COALESCE(f.taxa_pct, 0) / 100, 2) END), 0) AS v
      FROM sales s JOIN v_sale_pagamentos vp ON vp.sale_id = s.id LEFT JOIN fin_formas_recebimento f ON f.tenant_id = s.tenant_id AND f.forma =
        CASE WHEN vp.forma = 'online' THEN COALESCE((SELECT CASE WHEN o.origem = '99food' THEN '99food' WHEN o.origem = 'loja_virtual' THEN 'loja_virtual' ELSE 'ifood' END FROM orders o WHERE o.sale_id = s.id LIMIT 1), 'ifood') ELSE vp.forma::text END
      WHERE s.tenant_id = $1 AND s.status = 'concluida' AND ($3::uuid IS NULL OR s.location_id = $3)

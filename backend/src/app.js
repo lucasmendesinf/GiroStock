@@ -81,6 +81,7 @@ app.use('/api', authRequired, locationsRoutes);
 app.use('/api', authRequired, cashRoutes);
 app.use('/api', authRequired, integracoesRoutes);
 app.use('/api', authRequired, financeiroRoutes);
+app.use('/api', authRequired, require('./routes/formasPagamento.routes'));
 app.use('/api', authRequired, lojaVirtualRoutes);
 app.use('/api', authRequired, salesRoutes);
 app.use('/api', authRequired, reportsRoutes);

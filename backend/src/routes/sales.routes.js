@@ -13,7 +13,8 @@ const { estornarRecebimentosDaVenda } = require('../services/recebimentos');
 const fiscal = require('../services/fiscal');
 
 const router = express.Router();
-const FORMAS_PAGAMENTO = ['pix', 'cartao_credito', 'cartao_debito', 'dinheiro'];
+// voucher/outro: formas cadastradas pela empresa (com forma_id; a validacao da forma e feita em registrarVenda)
+const FORMAS_PAGAMENTO = ['pix', 'cartao_credito', 'cartao_debito', 'dinheiro', 'voucher', 'outro'];
 const MAX_FORMAS_PDV = 6;
 
 // Pagamento misto do PDV. O front e cliente nao confiavel: so passam forma, valor e valor_recebido (dinheiro). Tudo o que e do fluxo do garcom
@@ -28,7 +29,7 @@ function pagamentosDoPdv(body, user) {
   return lista.map((p, i) => {
     const n = i + 1;
     if (!p || typeof p !== 'object') throw new HttpError(400, `pagamento ${n} inválido`);
-    if (!FORMAS_PAGAMENTO.includes(p.forma)) throw new HttpError(400, `pagamento ${n}: forma inválida (use Pix, cartão de crédito, cartão de débito ou dinheiro)`);
+    if (!FORMAS_PAGAMENTO.includes(p.forma)) throw new HttpError(400, `pagamento ${n}: forma inválida (use uma das formas de pagamento da empresa)`);
     const valor = Number(p.valor);
     if (!(valor > 0)) throw new HttpError(400, `pagamento ${n}: o valor deve ser maior que zero`);
     if (!dinheiroEm2Casas(valor)) throw new HttpError(400, `pagamento ${n}: o valor deve ter no máximo 2 casas decimais`);
@@ -39,7 +40,7 @@ function pagamentosDoPdv(body, user) {
       if (!dinheiroEm2Casas(recebido)) throw new HttpError(400, `pagamento ${n}: o valor recebido deve ter no máximo 2 casas decimais`);
       if (Math.round(recebido * 100) < Math.round(valor * 100)) throw new HttpError(400, `pagamento ${n}: o valor recebido em dinheiro deve ser maior ou igual ao valor desta forma`);
     }
-    return { forma: p.forma, valor, valor_recebido: recebido, entra_no_caixa: true, recebido_por: user.id };
+    return { forma: p.forma, forma_id: p.forma_id || null, valor, valor_recebido: recebido, entra_no_caixa: true, recebido_por: user.id };
   });
 }
 
@@ -57,7 +58,7 @@ router.post('/sales', requireArea('Vendas'), async (req, res) => {
     const misto = body.pagamentos !== undefined && body.pagamentos !== null;
     const venda = await registrarVenda(client, req.user, {
       terminal_id: body.terminal_id, itens: body.itens, desconto: descontoInformado,
-      ...(misto ? { pagamentos: pagamentosDoPdv(body, req.user) } : { forma_pagamento: body.forma_pagamento, valor_recebido: body.valor_recebido }),
+      ...(misto ? { pagamentos: pagamentosDoPdv(body, req.user) } : { forma_pagamento: body.forma_pagamento, forma_id: body.forma_id || null, valor_recebido: body.valor_recebido }),
     });
     await client.query('COMMIT');
     res.status(201).json(venda);
@@ -278,7 +279,12 @@ router.get('/sales/:id', async (req, res) => {
     [req.params.id, req.user.tenantId]
   );
   // Partes pagas (uma ou varias formas). Venda antiga sem partes: uma so, com o total.
-  const pagamentos = (await pool.query(`SELECT forma, valor, entra_no_caixa FROM v_sale_pagamentos WHERE sale_id = $1 ORDER BY valor DESC, forma`, [v.id])).rows;
+  // nome: o da forma cadastrada (ex.: "VR Refeição"); taxa: a gravada na venda.
+  const pagamentos = (await pool.query(
+    `SELECT vp.forma, vp.valor, vp.entra_no_caixa, vp.forma_id, vp.taxa_valor AS taxa, fp.nome
+     FROM v_sale_pagamentos vp LEFT JOIN formas_pagamento fp ON fp.id = vp.forma_id
+     WHERE vp.sale_id = $1 ORDER BY vp.valor DESC, vp.forma`, [v.id]
+  )).rows.map((p) => ({ ...p, taxa: Number(p.taxa) }));
   const { cupom_config: cfgSalva, ...resto } = v;
   const notaFiscal = await fiscal.notaParaCupom(pool, req.user.tenantId, v.id).catch(() => null);
   res.json({ ...resto, pagamentos, nota_fiscal: notaFiscal, cupom_config: configEfetiva(cfgSalva), pode_cancelar: v.status === 'concluida' && v.caixa_aberto && canCancelSales(req.user), itens: itens.rows });

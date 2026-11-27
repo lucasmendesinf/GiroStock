@@ -52,6 +52,7 @@
     "test:e2e:fiscal": "node scripts/e2e-fiscal.mjs",
     "test:e2e:avisos": "node scripts/e2e-avisos-pedidos.mjs",
     "test:e2e:pedidos-bateria": "node scripts/e2e-pedidos-bateria.mjs",
+    "test:e2e:formas-pagamento": "node scripts/e2e-formas-pagamento.mjs",
     "test:e2e:whatsapp": "node scripts/e2e-whatsapp.mjs",
     "test:e2e:teste-integracoes": "node scripts/e2e-teste-integracoes.mjs"
   },

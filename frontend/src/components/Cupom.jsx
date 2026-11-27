@@ -83,8 +83,8 @@ export function CupomCliente({ venda, config, teste }) {
       {Number(venda.taxa_servico) > 0 && <div className="cupom-dir">Taxa de serviço + {brl(venda.taxa_servico)}</div>}
       <div className="cupom-dir cupom-total">TOTAL {brl(venda.total)}</div>
       {c.mostrar_forma_pagamento && (venda.pagamentos && venda.pagamentos.length > 1
-        ? venda.pagamentos.map((p, k) => <div key={k} className="cupom-dir">{FORMA_PAGAMENTO[p.forma] || p.forma} {brl(p.valor)}</div>)
-        : <div className="cupom-dir">{FORMA_PAGAMENTO[venda.forma_pagamento]}</div>)}
+        ? venda.pagamentos.map((p, k) => <div key={k} className="cupom-dir">{p.nome || FORMA_PAGAMENTO[p.forma] || p.forma} {brl(p.valor)}</div>)
+        : <div className="cupom-dir">{(venda.pagamentos && venda.pagamentos[0] && venda.pagamentos[0].nome) || FORMA_PAGAMENTO[venda.forma_pagamento]}</div>)}
       {c.mostrar_troco && venda.troco !== null && venda.troco !== undefined && <div className="cupom-dir">Recebido {brl(venda.valor_recebido)} · Troco {brl(venda.troco)}</div>}
       {venda.status === 'cancelada' && <div className="cupom-centro"><strong>VENDA CANCELADA</strong></div>}
       {c.rodape && (<><div className="cupom-linha" /><div className="cupom-centro cupom-texto">{c.rodape}</div></>)}
@@ -132,7 +132,7 @@ export function CupomFiscal({ venda, config, teste }) {
       <div className="cupom-dir cupom-total">VALOR A PAGAR {brl(venda.total)}</div>
       <div className="cupom-dir cupom-pequeno"><b>FORMA DE PAGAMENTO · VALOR PAGO</b></div>
       {(venda.pagamentos && venda.pagamentos.length ? venda.pagamentos : [{ forma: venda.forma_pagamento, valor: venda.total }]).map((p, k) => (
-        <div key={k} className="cupom-dir">{FORMA_PAGAMENTO[p.forma] || p.forma} {brl(p.forma === 'dinheiro' && venda.valor_recebido ? venda.valor_recebido : p.valor)}</div>
+        <div key={k} className="cupom-dir">{p.nome || FORMA_PAGAMENTO[p.forma] || p.forma} {brl(p.forma === 'dinheiro' && venda.valor_recebido ? venda.valor_recebido : p.valor)}</div>
       ))}
       {venda.troco !== null && venda.troco !== undefined && Number(venda.troco) > 0 && <div className="cupom-dir">Troco {brl(venda.troco)}</div>}
       <div className="cupom-linha" />

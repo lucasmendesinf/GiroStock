@@ -4,6 +4,7 @@ import { Field } from '../../components/ui.jsx';
 import ProdutoPicker from '../../components/ProdutoPicker.jsx';
 import { brl, parseNumero } from '../../utils/format';
 import { aCentavos, indicadoresCombo, linhasDoCombo, nivelDaMargem, precoSugeridoCent } from '../../utils/precoCombo';
+import { combosPossiveis } from './estoque.js';
 
 // Custo do combo = soma (custo do componente x quantidade).
 export function custoDoCombo(itens, produtos) {
@@ -31,7 +32,46 @@ const pc1 = (v) => (v === null || !Number.isFinite(v) ? '—' : `${(Math.round(v
 
 // Componentes do combo: produtos (revenda ou lanche) com quantidade, mostrando custo e preco avulso de CADA um. Combo dentro de combo nao existe.
 // O preco avulso usa o preco de venda PADRAO do produto (pode haver preco por loja).
-export function ComboEditor({ itens, setItens, produtos, proprioId }) {
+const fmtQtd = (v, un) => `${Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 3 })} ${un === 'UN' || !un ? 'un.' : un}`;
+const nCombos = (n) => `${n} combo${n === 1 ? '' : 's'}`;
+
+// Quantos combos dá para montar agora (por loja e no total), com o produto que limita e a sobra.
+export function DisponibilidadeCombo({ disp }) {
+  if (!disp.porLoja.length) return null;
+  const cls = disp.total === 0 ? 'err' : disp.total <= 3 ? 'warn' : 'ok';
+  const variasLojas = disp.porLoja.length > 1;
+  return (
+    <div className={`cb-disp ${cls}`} role="status">
+      <div className="cb-disp-topo">
+        <span>📦 Com o estoque de hoje dá para montar</span>
+        <b>{nCombos(disp.total)}</b>
+      </div>
+      <ul className="cb-disp-lojas">
+        {disp.porLoja.map((l) => {
+          const lim = l.limitante;
+          const sobra = lim ? lim.disponivel - l.combos * lim.quantidade : 0;
+          return (
+            <li key={l.location_id}>
+              {variasLojas && <b>{l.nome}: </b>}
+              <span className={`es-pill ${l.combos === 0 ? 'err' : l.combos <= 3 ? 'warn' : 'ok'}`}>{nCombos(l.combos)}</span>
+              {lim && <span className="cb-disp-motivo">
+                {l.combos === 0
+                  ? <> falta <b>{lim.nome}</b>: tem {fmtQtd(lim.disponivel, lim.unidade)}, o combo precisa de {fmtQtd(lim.quantidade, lim.unidade)}</>
+                  : <> limitado por <b>{lim.nome}</b>: {fmtQtd(lim.disponivel, lim.unidade)} ÷ {fmtQtd(lim.quantidade, lim.unidade)} por combo{sobra > 0 ? <> = {nCombos(l.combos)}, sobram {fmtQtd(sobra, lim.unidade)}</> : null}</>}
+              </span>}
+            </li>
+          );
+        })}
+      </ul>
+      {variasLojas && <p className="form-hint" style={{ margin: 0 }}>Cada loja monta com o próprio estoque: o que sobra numa loja não completa o combo da outra.</p>}
+    </div>
+  );
+}
+
+export function ComboEditor({ itens, setItens, produtos, proprioId, locais = [], insumos = [] }) {
+  const insumosPorId = new Map(insumos.map((x) => [x.id, x]));
+  const disp = combosPossiveis(itens, produtos, locais.filter((l) => l.ativo !== false), insumosPorId);
+  const dispPorProduto = new Map(disp.linhas.map((l) => [l.product_id, l]));
   const elegiveis = produtos.filter((p) => p.ativo && !p.e_combo && p.id !== proprioId && !itens.some((i) => i.product_id === p.id));
   const linhas = linhasDoCombo(itens, produtos);
   const totalCusto = linhas.reduce((s, l) => s + l.custoCent, 0);
@@ -44,7 +84,7 @@ export function ComboEditor({ itens, setItens, produtos, proprioId }) {
       <p className="form-hint" style={{ marginTop: 4 }}>O combo <b>não tem estoque próprio</b>: cada venda baixa os produtos abaixo (o estoque da revenda e os insumos dos lanches). Cada produto mantém o <b>seu próprio código</b>; aqui você vê quanto cada um custa e vale separadamente. O preço avulso é o preço de venda <b>padrão</b> do produto (pode haver preço por loja). Para deixar o cliente escolher a bebida, crie um grupo de complementos (ex.: "Escolha a bebida", mínimo 1, máximo 1) e marque abaixo.</p>
       {linhas.length > 0 && (
         <div className="tabela-wrap cb-tabela"><table className="compacta">
-          <thead><tr><th>Produto</th><th>Código</th><th className="num">Qtd.</th><th className="num">Custo unit.</th><th className="num">Custo (qtd × unit.)</th><th className="num">Avulso unit.</th><th className="num">Avulso (qtd ×)</th><th className="num">Margem avulso</th><th /></tr></thead>
+          <thead><tr><th>Produto</th><th>Código</th><th className="num">Qtd.</th><th className="num">Custo unit.</th><th className="num">Custo (qtd × unit.)</th><th className="num">Avulso unit.</th><th className="num">Avulso (qtd ×)</th><th className="num">Margem avulso</th><th className="num">Estoque</th><th className="num">Dá para</th><th /></tr></thead>
           <tbody>
             {linhas.map((l) => (
               <tr key={l.product_id}>
@@ -57,13 +97,22 @@ export function ComboEditor({ itens, setItens, produtos, proprioId }) {
                 <td className="num">{brl(l.vendaUn / 100)}</td>
                 <td className="num">{brl(l.avulsoCent / 100)}</td>
                 <td className="num">{pc1(l.margemAvulsa)}</td>
+                {(() => {
+                  const d = dispPorProduto.get(l.product_id);
+                  if (!d) return <><td className="num">—</td><td className="num">—</td></>;
+                  return <>
+                    <td className="num">{d.lanche ? <span className="celula-sub">dá p/ {d.disponivel} (insumos)</span> : fmtQtd(d.disponivel, l.produto.unidade)}</td>
+                    <td className="num"><span className={`es-pill ${d.daPara === 0 ? 'err' : d.daPara <= 3 ? 'warn' : 'ok'}`}>{nCombos(d.daPara)}</span></td>
+                  </>;
+                })()}
                 <td className="num"><button type="button" className="btn-link perigo" onClick={() => setItens(itens.filter((x) => x.product_id !== l.product_id))}>Remover</button></td>
               </tr>
             ))}
-            <tr className="cb-total"><td colSpan={4} className="num"><b>Total dos produtos</b></td><td className="num"><b>{brl(totalCusto / 100)}</b></td><td /><td className="num"><b>{brl(totalAvulso / 100)}</b></td><td className="num"><b>{pc1(margemAvulsaTotal)}</b></td><td /></tr>
+            <tr className="cb-total"><td colSpan={4} className="num"><b>Total dos produtos</b></td><td className="num"><b>{brl(totalCusto / 100)}</b></td><td /><td className="num"><b>{brl(totalAvulso / 100)}</b></td><td className="num"><b>{pc1(margemAvulsaTotal)}</b></td><td /><td /><td /></tr>
           </tbody>
         </table></div>
       )}
+      {linhas.length > 0 && <DisponibilidadeCombo disp={disp} />}
       <Field label="Adicionar produto ao combo">
         <ProdutoPicker produtos={elegiveis} onSelecionar={(p) => { setItens([...itens, { product_id: p.id, quantidade: 1 }]); setAviso(`Adicionado: ${p.nome} · custo ${brl(p.preco_custo)}`); }} limparAoSelecionar placeholder="Buscar produto (nome, código ou código de barras)" />
       </Field>

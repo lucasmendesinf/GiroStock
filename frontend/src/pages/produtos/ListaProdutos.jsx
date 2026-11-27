@@ -52,7 +52,7 @@ export default function ListaProdutos(props) {
   const [gradeId, setGradeId] = useState(null);
   const [converter, setConverter] = useState(false);
 
-  const locaisAtivos = locations.filter((l) => l.ativo);
+  const locaisAtivos = useMemo(() => locations.filter((l) => l.ativo), [locations]);
   const lojaFiltrada = locaisAtivos.find((l) => l.id === lojaId);
   const insumosPorId = useMemo(() => new Map(ingredients.map((i) => [i.id, i])), [ingredients]);
 
@@ -73,7 +73,7 @@ export default function ListaProdutos(props) {
   const linhas = useMemo(() => {
     const t = normalizar(busca.trim());
     return products
-      .map((p) => ({ p, st: situacaoProduto(p, insumosPorId) }))
+      .map((p) => ({ p, st: situacaoProduto(p, insumosPorId, { produtos: products, locais: lojaFiltrada ? [lojaFiltrada] : locaisAtivos }) }))
       .filter(({ p, st }) => {
         if (situacao === 'ativos' && !p.ativo) return false;
         if (situacao === 'inativos' && p.ativo) return false;
@@ -86,7 +86,7 @@ export default function ListaProdutos(props) {
         if (chip === 'insumos' && !p.tem_ficha_tecnica) return false;
         return true;
       });
-  }, [products, busca, situacao, categoriasFiltro, fornecedor, soAlerta, chip, insumosPorId]);
+  }, [products, busca, situacao, categoriasFiltro, fornecedor, soAlerta, chip, insumosPorId, lojaFiltrada, locaisAtivos]);
 
   const pagina = linhas.slice(0, visiveis);
   const mudarFiltro = (fn) => (e) => { fn(e.target.type === 'checkbox' ? e.target.checked : e.target.value); setVisiveis(POR_PAGINA); };
@@ -185,7 +185,8 @@ export default function ListaProdutos(props) {
                     })()}</td>
                     <td className="num">
                       {p.e_combo
-                        ? <span className="es-pill info">combo</span>
+                        // Combo: quantos dá para montar com o estoque (da loja filtrada ou de todas as lojas ativas).
+                        ? <><span className="es-pill info" style={{ marginRight: 6 }}>combo</span><span className={`es-pill ${st.cls}`} title="Quantos combos dá para montar com o estoque de hoje">{st.txt}</span></>
                         : p.tem_ficha_tecnica
                         ? <><span className="es-pill info" style={{ marginRight: 6 }}>por insumos</span><span className={`es-pill ${st.cls}`}>{st.txt}</span></>
                         : <><b className="es-qtd">{qtd(saldo, p.unidade)}</b> <span className={`es-pill ${st.cls}`}>{st.txt}</span></>}

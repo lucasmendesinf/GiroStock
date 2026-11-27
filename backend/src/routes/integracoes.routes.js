@@ -7,7 +7,7 @@ const pool = require('../db/pool');
 const { requireArea, requireModulo } = require('../middleware/permissions');
 const { HttpError } = require('../utils/http');
 const { isUuid } = require('../utils/tenant');
-const { assertLocationAccess } = require('../utils/access');
+const { assertLocationAccess, filtroLocais } = require('../utils/access');
 const ifood = require('../integracoes/ifood/servico');
 const api = require('../integracoes/ifood/api');
 const api99 = require('../integracoes/food99/api');
@@ -155,8 +155,9 @@ router.get('/integracoes/pendencias', pedidos, async (req, res) => {
             pe.erro, pe.payload, pe.criado_em
      FROM pedidos_externos pe JOIN locations l ON l.id = pe.location_id
      WHERE pe.tenant_id = $1 AND pe.situacao IN ('aguardando_vinculo', 'erro') AND COALESCE(pe.status_externo, '') <> 'CANCELLED'
+       AND ($2::uuid[] IS NULL OR pe.location_id = ANY($2::uuid[]))
      ORDER BY pe.criado_em`,
-    [req.user.tenantId]
+    [req.user.tenantId, filtroLocais(req.user, null)]
   );
   const lista = [];
   for (const r of rows) {

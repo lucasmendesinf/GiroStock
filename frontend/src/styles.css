@@ -2085,3 +2085,8 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .cb-disp.err .cb-disp-topo b { color: var(--err); }
 .cb-disp-lojas { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
 .cb-disp-motivo { color: var(--muted); margin-left: 6px; }
+
+/* Aviso de pedido: item sem vinculo (ainda nao entrou) e pedido ja aceito na plataforma */
+.aviso-pedido.pendencia { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }
+.aviso-pedido-alerta { color: var(--err); font-weight: 700; white-space: normal; }
+.aviso-pedido-aceito { color: var(--ok); font-weight: 700; }

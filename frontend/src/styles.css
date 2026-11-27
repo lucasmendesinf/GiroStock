@@ -2117,3 +2117,12 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .aviso-pedido.pendencia { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }
 .aviso-pedido-alerta { color: var(--err); font-weight: 700; white-space: normal; }
 .aviso-pedido-aceito { color: var(--ok); font-weight: 700; }
+
+/* Configuracao do cupom: passo a passo da impressao direta (Chrome --kiosk-printing) */
+.ajuda-impressao { margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; background: var(--panel-alt); }
+.ajuda-impressao summary { cursor: pointer; font-weight: 700; font-size: 13.5px; }
+.ajuda-impressao[open] summary { margin-bottom: 8px; }
+.ajuda-impressao ol { margin: 6px 0 8px; padding-left: 20px; display: grid; gap: 6px; font-size: 13px; line-height: 1.45; }
+.ajuda-impressao code { font-size: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; overflow-wrap: anywhere; }
+.ajuda-impressao-cmd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.ajuda-impressao-cmd code { padding: 6px 8px; }

@@ -190,7 +190,7 @@ export default function FormProduto({ categories, suppliers, ingredients, produc
         </label>
 
         {composto && <ReceitaEditor ficha={ficha} setFicha={setFicha} ingredients={ingredients} onErro={setErro} />}
-        {combo && <ComboEditor itens={comboItens} setItens={setComboItens} produtos={products} />}
+        {combo && <ComboEditor itens={comboItens} setItens={setComboItens} produtos={products} locais={locations} insumos={ingredients} />}
         {combo && <PrecoCombo custoCent={Math.round(custo * 100)} avulsoCent={avulsoDoComboCent(comboItens, products)} estado={pcb} setEstado={setPcbEdit}
           vendaTexto={form.preco_venda} setVendaTexto={(t) => setForm((f) => ({ ...f, preco_venda: t }))} />}
         {podePrecos && <PrecosLoja estado={precos} setEstado={setPrecos} locais={locations} venda={venda} custo={custo} combo={combo} />}

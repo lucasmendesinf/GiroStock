@@ -2073,3 +2073,15 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .wa-auto-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
 .wa-auto-item { border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
 .wa-auto-item.on { border-color: #25d366; }
+
+/* Combo: quantos dá para montar com o estoque */
+.cb-disp { border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: 12px; padding: 12px 14px; background: var(--panel-alt); display: grid; gap: 8px; }
+.cb-disp.warn { border-left-color: var(--warn); }
+.cb-disp.err { border-left-color: var(--err); }
+.cb-disp-topo { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-weight: 700; }
+.cb-disp-topo b { font-size: 22px; }
+.cb-disp.ok .cb-disp-topo b { color: var(--ok); }
+.cb-disp.warn .cb-disp-topo b { color: var(--warn); }
+.cb-disp.err .cb-disp-topo b { color: var(--err); }
+.cb-disp-lojas { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.cb-disp-motivo { color: var(--muted); margin-left: 6px; }

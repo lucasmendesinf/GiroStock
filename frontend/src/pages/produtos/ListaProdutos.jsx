@@ -8,7 +8,7 @@ import EditarProduto from './EditarProduto.jsx';
 import EstoqueProduto from './EstoqueProduto.jsx';
 import Categorias from './Categorias.jsx';
 import { FormGrade, EditarGrade, ConverterGrade } from './Grades.jsx';
-import { situacaoProduto, saldoNaLoja, totalDoProduto } from './estoque.js';
+import { combosPossiveis, situacaoProduto, saldoNaLoja, totalDoProduto } from './estoque.js';
 
 const POR_PAGINA = 10;
 const CHIPS = [
@@ -185,7 +185,11 @@ export default function ListaProdutos(props) {
                     })()}</td>
                     <td className="num">
                       {p.e_combo
-                        ? <span className="es-pill info">combo</span>
+                        ? (() => {
+                          // Combo: quantos dá para montar com o estoque (da loja filtrada ou de todas).
+                          const n = combosPossiveis(p.combo || [], products, lojaFiltrada ? [lojaFiltrada] : locations, insumosPorId).total;
+                          return <><span className="es-pill info" style={{ marginRight: 6 }}>combo</span><span className={`es-pill ${n === 0 ? 'err' : n <= 3 ? 'warn' : 'ok'}`} title="Quantos combos dá para montar com o estoque de hoje">dá para {n}</span></>;
+                        })()
                         : p.tem_ficha_tecnica
                         ? <><span className="es-pill info" style={{ marginRight: 6 }}>por insumos</span><span className={`es-pill ${st.cls}`}>{st.txt}</span></>
                         : <><b className="es-qtd">{qtd(saldo, p.unidade)}</b> <span className={`es-pill ${st.cls}`}>{st.txt}</span></>}

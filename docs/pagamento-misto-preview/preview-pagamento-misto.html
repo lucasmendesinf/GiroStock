@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GiroStock — Preview Pagamento misto no PDV</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet">
+<style>
+:root,:root[data-theme="dark"]{--bg:#0f0e10;--panel:#17161a;--raised:#1f1d22;--hover:#25232a;--accent:#d4ae4a;--accent-soft:rgba(212,174,74,.12);--accent-line:rgba(212,174,74,.30);--on:#17120a;--txt:#f2eee6;--txt2:#b4ada2;--txt3:#8f8980;--line:rgba(255,255,255,.08);--ok:#5fc48a;--ok-soft:rgba(95,196,138,.14);--warn:#f0a05a;--warn-soft:rgba(240,160,90,.14);--err:#ec7a72;--err-soft:rgba(236,122,114,.14);--shadow:rgba(0,0,0,.6)}
+:root[data-theme="light"]{--bg:#f4f1ea;--panel:#fff;--raised:#f8f5ee;--hover:#f1ece0;--accent:#8f6810;--accent-soft:rgba(143,104,16,.10);--accent-line:rgba(143,104,16,.28);--on:#fff;--txt:#231f1a;--txt2:#5d564c;--txt3:#7d766b;--line:rgba(35,31,26,.10);--ok:#1f7a4d;--ok-soft:rgba(31,122,77,.10);--warn:#b25e12;--warn-soft:rgba(178,94,18,.10);--err:#b3372f;--err-soft:rgba(179,55,47,.10);--shadow:rgba(0,0,0,.25)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font-family:Manrope,system-ui,sans-serif;font-size:14px}
+button{font-family:inherit;cursor:pointer}
+input,select{font-family:inherit;font-size:15px;color:var(--txt);background:var(--raised);border:1px solid var(--line);border-radius:12px;padding:11px 13px;width:100%}
+input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px}
+kbd{font-family:inherit;font-size:10.5px;font-weight:700;background:var(--raised);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--txt2)}
+.top{display:flex;align-items:center;gap:14px;height:60px;padding:0 24px;border-bottom:1px solid var(--line);background:var(--panel)}
+.brand{font-family:'Playfair Display',serif;font-weight:800;font-size:20px;color:var(--accent)}
+.sp{flex:1}.sub{font-size:12px;color:var(--txt3)}
+.tg{border:1px solid var(--line);background:var(--raised);color:var(--accent);border-radius:999px;padding:7px 12px;font-weight:700;font-size:12px}
+.btn-l{border:1px solid var(--line);background:none;color:var(--txt);border-radius:999px;padding:8px 14px;font-weight:700;font-size:12px}
+main{padding:20px 24px 50px;max-width:1280px;margin:0 auto}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}
+/* PDV */
+.pdv{display:grid;grid-template-columns:1fr 380px;gap:18px}
+.busca{border:1.5px solid var(--accent);border-radius:14px;padding:16px 18px;color:var(--txt3);font-size:16px;background:var(--raised)}
+.atalhos{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:14px;color:var(--txt2);font-size:13px}
+.carrinho{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px}
+.carrinho h3{margin:0 0 10px;font-size:20px}
+.it{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
+.tot{display:flex;justify-content:space-between;align-items:flex-end;margin:14px 0 10px}.tot b{font-family:'Playfair Display',serif;font-size:32px;color:var(--accent)}
+.btn-fin{width:100%;border:none;border-radius:14px;padding:17px;background:var(--accent);color:var(--on);font-weight:800;font-size:15px;text-transform:uppercase;letter-spacing:.4px}
+/* modal */
+.ov{position:fixed;inset:0;background:var(--shadow);display:none;z-index:60;overflow:auto;padding:24px}
+.ov.on{display:flex}
+.modal{margin:auto;width:min(640px,100%);background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:22px 24px;box-shadow:0 24px 60px var(--shadow)}
+.modal h3{margin:0;font-size:22px}
+.mh{display:flex;align-items:flex-start;gap:10px;margin-bottom:6px}.mh .x{margin-left:auto;background:none;border:none;color:var(--txt2);font-size:24px}
+.formas{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
+.formas button{border:1px solid var(--line);background:var(--raised);color:var(--txt);border-radius:12px;padding:14px 6px;font-weight:700;font-size:13px;display:flex;flex-direction:column;align-items:center;gap:5px}
+.formas button.ativo{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.formas button[disabled]{opacity:.4;cursor:not-allowed}
+.misto-sw{display:flex;align-items:center;gap:10px;margin-top:14px;padding:11px 14px;border:1px dashed var(--accent-line);border-radius:12px;background:var(--accent-soft);font-size:13px;font-weight:700}
+.misto-sw .tgl{margin-left:auto;display:flex;align-items:center;gap:8px}
+.sw{width:42px;height:24px;border-radius:999px;border:1px solid var(--line);background:var(--raised);position:relative;padding:0;flex:none}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--txt3);transition:.15s}
+.sw.on{background:var(--accent);border-color:var(--accent)}.sw.on::after{left:21px;background:var(--on)}
+.novo{font-size:10px;font-weight:800;letter-spacing:.8px;padding:2px 8px;border-radius:999px;background:var(--accent);color:var(--on)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+label.f{display:block;font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--txt3);margin-bottom:5px}
+.rap{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.rap button{border:1px solid var(--line);background:var(--raised);color:var(--txt);border-radius:999px;padding:8px 13px;font-weight:700;font-size:12.5px}
+.rap button.dest{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.resumo{margin-top:16px;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
+.resumo>div{display:flex;justify-content:space-between;align-items:center;padding:5px 0;font-size:14px}
+.resumo .total strong{font-size:24px;color:var(--accent)}
+.resumo .pago strong{color:var(--ok)}
+.resumo .falta{background:var(--warn-soft);margin:6px -10px 0;padding:10px;border-radius:10px;color:var(--warn)}.resumo .falta strong{font-size:24px}
+.resumo .zerou{background:var(--ok-soft);margin:6px -10px 0;padding:10px;border-radius:10px;color:var(--ok)}.resumo .zerou strong{font-size:20px}
+.resumo .troco{color:var(--ok)}.resumo .troco strong{font-size:22px}
+.resumo .erro{color:var(--err)}
+.lista{margin-top:14px;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.lista .l{display:flex;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid var(--line);background:var(--raised)}.lista .l:last-child{border-bottom:none}
+.lista .l b{font-size:15px}.lista .l .d{flex:1}.lista .l .s{font-size:12px;color:var(--txt3)}
+.lista .x{background:none;border:none;color:var(--err);font-size:20px}
+.pill{font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:999px;border:1px solid}
+.pill.ok{color:var(--ok);border-color:var(--ok)}.pill.warn{color:var(--warn);border-color:var(--warn)}
+.erro{color:var(--err);font-size:13px;margin-top:8px}
+.acoes{display:flex;gap:10px;margin-top:18px}
+.acoes button{flex:1;padding:15px;border-radius:14px;border:1px solid var(--line);background:var(--raised);color:var(--txt);font-weight:800;font-size:14px}
+.acoes button.pri{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.acoes button[disabled]{opacity:.4;cursor:not-allowed}
+.add{width:100%;margin-top:12px;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent);border-radius:12px;padding:13px;font-weight:800;font-size:14px}
+.add[disabled]{opacity:.4;cursor:not-allowed}
+.fisc{margin-top:14px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;font-size:12.5px;color:var(--txt2)}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:12px}
+.box h5{margin:0 0 8px;font-size:14px}.box ul{margin:0;padding-left:18px;color:var(--txt2);font-size:12.5px;line-height:1.7}.box b{color:var(--txt)}
+.ok-box{background:var(--ok-soft);border:1px solid var(--ok);border-radius:14px;padding:14px;margin:12px 0}
+.toast{position:fixed;right:20px;bottom:20px;background:var(--panel);border:1px solid var(--accent);color:var(--txt);padding:12px 16px;border-radius:12px;display:none;z-index:99;font-weight:600}
+@media(max-width:1000px){.layout,.pdv{grid-template-columns:1fr}.formas{grid-template-columns:repeat(2,1fr)}.grid2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="top"><span class="brand">GiroStock</span><span class="sub">Operador · PDV 01 — Lanchonete</span><span class="sp"></span><button class="tg" id="tg">☾ / ☀ tema</button><button class="btn-l">Sair do PDV</button></header>
+<main>
+ <div class="layout">
+  <div class="pdv">
+   <div><div class="busca">Código de barras ou nome do produto · 3*código para quantidade · * lista todos</div>
+    <div class="atalhos"><span><kbd>Enter</kbd> adiciona</span><span><kbd>F2</kbd> pagamento</span><span><kbd>F4</kbd> sangria/suprimento</span><span><kbd>F6</kbd> cancelar venda</span><span><kbd>F8</kbd> fechar caixa</span></div>
+    <div class="box" style="margin-top:18px"><h5>Como testar</h5><ul><li>Clique em <b>Finalizar venda</b> (ou tecle <kbd>F2</kbd>).</li><li>Na janela de pagamento, ligue <b>"Dividir o pagamento"</b> (ou tecle <kbd>M</kbd>).</li><li>Exemplo: <b>R$ 50,00 em dinheiro</b> (recebeu R$ 100, troco R$ 50) e o <b>restante no cartão</b>.</li></ul></div></div>
+   <div class="carrinho"><h3>Carrinho <span class="sub">(4 itens)</span></h3><div id="itens"></div>
+    <div class="tot"><span class="sub">TOTAL</span><b id="totCar"></b></div>
+    <button class="btn-fin" onclick="abrir()">Finalizar venda <kbd>F2</kbd></button></div>
+  </div>
+  <div id="lateral"></div>
+ </div>
+</main>
+<div class="ov" id="ov"><div class="modal" id="modal"></div></div>
+<div class="toast" id="toast"></div>
+<script>
+const $=s=>document.querySelector(s);
+const brl=v=>(+v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const cent=v=>Math.round((+v||0)*100);
+const par=s=>{const v=parseFloat(String(s||'').replace(/\./g,'').replace(',','.'));return isNaN(v)?NaN:v};
+const fmt=v=>(+v||0).toFixed(2).replace('.',',');
+function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>e.style.display='none',3200)}
+const FORMAS=['pix','cartao_credito','cartao_debito','dinheiro'];
+const NOME={pix:'Pix',cartao_credito:'Cartão de crédito',cartao_debito:'Cartão de débito',dinheiro:'Dinheiro'};
+const ICO={pix:'💠',cartao_credito:'💳',cartao_debito:'💳',dinheiro:'💵'};
+const ITENS=[['2× Classic Burger',29.90*2],['1× Batata Frita Grande',32.00],['1× Milkshake Ovomaltine',19.90],['1× Refrigerante Lata',7.00]];
+const SUB=ITENS.reduce((s,i)=>s+i[1],0);
+const TROCOS=[10,20,50,100,200];
+
+/* estado do modal */
+let S;
+function novo(){S={misto:false,forma:null,valor:'',recebido:'',desc:'',descTipo:'valor',pags:[],fiscal:true,erro:''}}
+const desconto=()=>{const n=par(S.desc||'0');if(!(n>0))return 0;return Math.round((S.descTipo==='percentual'?SUB*n/100:n)*100)/100};
+const total=()=>Math.max(0,Math.round((SUB-desconto())*100)/100);
+const pago=()=>S.pags.reduce((s,p)=>s+cent(p.valor),0)/100;
+const falta=()=>(cent(total())-cent(pago()))/100;
+
+function abrir(){novo();$('#ov').classList.add('on');pinta()}
+function fechar(){$('#ov').classList.remove('on')}
+function escolher(f){S.forma=f;S.erro='';if(S.misto){S.valor=fmt(falta());S.recebido=''}else{S.recebido=''}pinta(true)}
+function alterna(){S.misto=!S.misto;S.pags=[];S.valor=S.forma&&S.misto?fmt(total()):'';S.recebido='';S.erro='';pinta()}
+
+function pinta(foco){
+  const t=total(),f=falta(),dsc=desconto(),descInv=dsc>=SUB&&dsc>0;
+  const dinheiro=S.forma==='dinheiro';
+  let corpo='';
+  if(!S.misto){
+    const rec=par(S.recebido),troco=dinheiro&&isFinite(rec)?rec-t:null;
+    corpo=`${dinheiro?`<div class="grid2"><div><label class="f">Valor recebido</label><input id="rec" inputmode="decimal" placeholder="0,00" value="${S.recebido}" oninput="S.recebido=this.value;resumo()"></div><div></div></div><div class="rap"><button onclick="S.recebido='${fmt(t)}';pinta(true)">Valor exato</button>${TROCOS.filter(v=>v>t).slice(0,4).map(v=>`<button onclick="S.recebido='${v}';pinta(true)">${brl(v)}</button>`).join('')}</div>`:''}
+    <div class="resumo" id="resumo">${resumoUnica(t,troco,dsc)}</div>`;
+  }else{
+    const valor=par(S.valor),rec=par(S.recebido);
+    corpo=`<div class="lista">${S.pags.length?S.pags.map((p,i)=>`<div class="l"><span style="font-size:20px">${ICO[p.forma]}</span><div class="d"><b>${NOME[p.forma]}</b> · ${brl(p.valor)}<div class="s">${p.forma==='dinheiro'&&p.recebido>p.valor?`recebido ${brl(p.recebido)} · troco ${brl(p.recebido-p.valor)}`:p.forma==='dinheiro'?'recebido exato':'cobrado na maquininha/Pix'}</div></div><button class="x" onclick="rm(${i})" title="remover">×</button></div>`).join(''):'<div class="l" style="color:var(--txt3);justify-content:center">Nenhum pagamento lançado ainda</div>'}</div>
+    ${f>0?`<div style="margin-top:14px;font-weight:700;font-size:13px">Adicionar pagamento ${S.forma?'em '+NOME[S.forma]:'— escolha a forma acima'}</div>
+     <div class="grid2" style="margin-top:8px"><div><label class="f">Valor nesta forma (R$)</label><input id="val" inputmode="decimal" placeholder="0,00" value="${S.valor}" oninput="S.valor=this.value;resumo()" ${S.forma?'':'disabled'}></div>
+     ${dinheiro?`<div><label class="f">Valor recebido (para o troco)</label><input id="rec" inputmode="decimal" placeholder="igual ao valor" value="${S.recebido}" oninput="S.recebido=this.value;resumo()"></div>`:'<div></div>'}</div>
+     <div class="rap">${S.pags.length&&f>0?`<span class="sub" style="align-self:center">Restante em:</span>${FORMAS.map(x=>`<button class="${x===S.forma?'dest':''}" onclick="restante('${x}')">${NOME[x]}</button>`).join('')}`:`<button onclick="S.valor='${fmt(f)}';pinta(true)">Valor total (${brl(f)})</button><button onclick="S.valor='${fmt(f/2)}';pinta(true)">Metade (${brl(f/2)})</button>`}${dinheiro?TROCOS.filter(v=>v>(isFinite(valor)?valor:0)).slice(0,4).map(v=>`<button onclick="S.recebido='${v}';pinta(true)">recebeu ${brl(v)}</button>`).join(''):''}</div>
+     <button class="add" id="addBtn" onclick="add()">+ Adicionar pagamento <kbd>Enter</kbd></button>`:''}
+    <div class="resumo" id="resumo">${resumoMisto(t,dsc)}</div>`;
+  }
+  const podeConf=S.misto?(f===0&&S.pags.length>0&&!descInv):(!!S.forma&&!descInv&&(!dinheiro||(isFinite(par(S.recebido))&&par(S.recebido)>=t)));
+  $('#modal').innerHTML=`<div class="mh"><div><h3>Pagamento</h3><div class="sub">4 itens · subtotal ${brl(SUB)}</div></div><button class="x" onclick="fechar()">×</button></div>
+   <div class="formas">${FORMAS.map((x,i)=>`<button class="${S.forma===x?'ativo':''}" onclick="escolher('${x}')"><span style="font-size:20px">${ICO[x]}</span><span><kbd>${i+1}</kbd> ${NOME[x]}</span></button>`).join('')}</div>
+   <div class="misto-sw"><span>🔀 Dividir o pagamento em mais de uma forma</span> <span class="novo">NOVO</span><span class="tgl"><kbd>M</kbd><button class="sw ${S.misto?'on':''}" onclick="alterna()" aria-label="pagamento misto"></button></span></div>
+   <div class="grid2"><div><label class="f">Desconto</label><div style="display:flex;gap:8px"><input inputmode="decimal" placeholder="0" value="${S.desc}" oninput="S.desc=this.value;pinta()" style="flex:1"><select style="width:78px" onchange="S.descTipo=this.value;pinta()"><option value="valor" ${S.descTipo==='valor'?'selected':''}>R$</option><option value="percentual" ${S.descTipo==='percentual'?'selected':''}>%</option></select></div></div><div></div></div>
+   ${descInv?'<div class="erro">O desconto não pode ser igual ou maior que o subtotal.</div>':''}
+   ${S.misto&&S.pags.length&&pago()>total()?`<div class="erro">Os pagamentos lançados passam do novo total em ${brl(pago()-total())}: remova ou ajuste um deles.</div>`:''}
+   ${corpo}
+   ${S.erro?`<div class="erro">${S.erro}</div>`:''}
+   <div class="fisc">🧾 Esta venda sai com cupom fiscal (NFC-e) · CPF na nota (opcional): <input placeholder="000.000.000-00" style="margin-top:8px"></div>
+   <div class="acoes"><button onclick="fechar()">Voltar <kbd>Esc</kbd></button><button class="pri" id="conf" ${podeConf?'':'disabled'} onclick="confirmar()">Confirmar <kbd>Enter</kbd></button></div>`;
+  if(foco){const e=$('#val')||$('#rec');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length)}}
+}
+function resumoUnica(t,troco,dsc){return `${dsc>0?`<div><span>Desconto</span><span>− ${brl(dsc)}</span></div>`:''}<div class="total"><span>Total a pagar</span><strong>${brl(t)}</strong></div>${troco!==null?`<div class="${troco<0?'erro':'troco'}"><span>${troco<0?'Falta':'Troco'}</span><strong>${brl(Math.abs(troco))}</strong></div>`:''}`}
+function resumoMisto(t,dsc){const f=falta();return `${dsc>0?`<div><span>Desconto</span><span>− ${brl(dsc)}</span></div>`:''}<div class="total"><span>Total a pagar</span><strong>${brl(t)}</strong></div><div class="pago"><span>Já pago (${S.pags.length} ${S.pags.length===1?'forma':'formas'})</span><strong>${brl(pago())}</strong></div>${f>0?`<div class="falta"><span>Falta pagar</span><strong>${brl(f)}</strong></div>`:f===0&&S.pags.length?`<div class="zerou"><span>✔ Total fechado</span><strong>pode confirmar</strong></div>`:''}${(()=>{const tr=S.pags.reduce((s,p)=>s+(p.recebido-p.valor),0);return tr>0?`<div class="troco"><span>Troco a devolver</span><strong>${brl(tr)}</strong></div>`:''})()}`}
+function resumo(){ // atualização leve ao digitar (não perde o foco)
+  const t=total(),dsc=desconto();
+  if(!S.misto){const rec=par(S.recebido),troco=S.forma==='dinheiro'&&isFinite(rec)?rec-t:null;$('#resumo').innerHTML=resumoUnica(t,troco,dsc);const c=$('#conf');if(c)c.disabled=!(S.forma&&dsc<SUB&&(S.forma!=='dinheiro'||(isFinite(rec)&&rec>=t)))}
+  else{const b=$('#addBtn');if(b){const v=par(S.valor),ok=S.forma&&isFinite(v)&&v>0&&cent(v)<=cent(falta())&&(S.forma!=='dinheiro'||!S.recebido||par(S.recebido)>=v);b.disabled=!ok}}
+}
+function restante(f){S.forma=f;S.valor=fmt(falta());S.recebido='';S.erro='';
+  if(f==='dinheiro'){pinta(true);toast('Informe quanto o cliente deu em dinheiro (para calcular o troco) e tecle Enter');return}
+  add()}
+function add(){
+  const v=par(S.valor);
+  if(!S.forma){S.erro='Escolha a forma de pagamento.';return pinta()}
+  if(!(v>0)){S.erro='Informe o valor desta forma.';return pinta()}
+  if(cent(v)>cent(falta())){S.erro=`O valor passa do que falta (${brl(falta())}). Só o dinheiro pode ser recebido a mais, e vira troco.`;return pinta()}
+  let rec=v;
+  if(S.forma==='dinheiro'&&S.recebido!==''){rec=par(S.recebido);if(!(rec>=v)){S.erro='O valor recebido em dinheiro precisa ser maior ou igual ao valor desta forma.';return pinta()}}
+  if(S.pags.length>=6){S.erro='No máximo 6 formas por venda.';return pinta()}
+  S.pags.push({forma:S.forma,valor:Math.round(v*100)/100,recebido:rec});S.erro='';
+  const f=falta();S.valor=f>0?fmt(f):'';S.recebido='';if(f===0)S.forma=S.forma;
+  pinta(f>0);
+  if(f===0)toast('Total fechado. Confirme a venda.');
+}
+function rm(i){S.pags.splice(i,1);S.valor=fmt(falta());S.erro='';pinta()}
+function confirmar(){
+  const t=total();
+  if(S.misto){if(falta()!==0||!S.pags.length)return;mostraSucesso(S.pags.map(p=>({...p})),t)}
+  else{const rec=par(S.recebido);const p={forma:S.forma,valor:t,recebido:S.forma==='dinheiro'?rec:t};mostraSucesso([p],t)}
+}
+function mostraSucesso(pags,t){
+  const tr=pags.reduce((s,p)=>s+(p.recebido-p.valor),0),din=pags.filter(p=>p.forma==='dinheiro').reduce((s,p)=>s+p.valor,0);
+  const mix=pags.length>1;
+  $('#modal').innerHTML=`<div class="mh"><div><h3>Venda nº 1874 concluída</h3><div class="sub">${mix?'Pagamento misto · '+pags.length+' formas':'Pagamento em uma forma'}</div></div><button class="x" onclick="fechar()">×</button></div>
+   <div class="resumo">${pags.map(p=>`<div><span>${ICO[p.forma]} ${NOME[p.forma]}</span><span>${brl(p.valor)}${p.forma==='dinheiro'&&p.recebido>p.valor?` <span class="sub">(recebido ${brl(p.recebido)})</span>`:''}</span></div>`).join('')}<div class="total"><span>Total</span><strong>${brl(t)}</strong></div>${tr>0?`<div class="troco"><span>Troco</span><strong>${brl(tr)}</strong></div>`:''}</div>
+   <div class="ok-box"><b>O que o sistema registra</b><div class="sub" style="margin-top:6px;line-height:1.6">• Caixa: entra só a parte em <b>dinheiro</b> (${brl(din)}) no valor esperado do caixa.<br>• Relatórios e financeiro: cada forma soma no seu total, com o prazo e a taxa dela.<br>• Cupom e NFC-e: uma linha por forma de pagamento.<br>• Cancelar a venda estorna <b>cada forma</b>.</div></div>
+   <div class="acoes"><button onclick="toast('Imprimindo o cupom (exemplo)')">🖨 Imprimir cupom</button><button class="pri" onclick="fechar()">Nova venda</button></div>`;
+}
+/* teclado */
+document.addEventListener('keydown',e=>{
+  const aberto=$('#ov').classList.contains('on');
+  if(!aberto){if(e.key==='F2'){e.preventDefault();abrir()}return}
+  if(e.key==='Escape'){fechar();return}
+  const dig=['INPUT','SELECT'].includes((document.activeElement||{}).tagName);
+  if(!dig&&['1','2','3','4'].includes(e.key)){e.preventDefault();escolher(FORMAS[+e.key-1]);return}
+  if(!dig&&(e.key==='m'||e.key==='M')){e.preventDefault();alterna();return}
+  if(e.key==='Enter'){e.preventDefault();if(S&&S.misto&&falta()>0)add();else{const c=$('#conf');if(c&&!c.disabled)confirmar()}}
+});
+function lateral(){$('#lateral').innerHTML=`
+ <div class="box"><h5>O que muda na janela de pagamento</h5><ul><li>Mesmas 4 formas de hoje (teclas <kbd>1</kbd>–<kbd>4</kbd>), desconto e cupom fiscal.</li><li>Novo interruptor <b>"Dividir o pagamento"</b> (tecla <kbd>M</kbd>). Desligado, tudo funciona <b>exatamente como hoje</b>.</li><li>Ligado: você <b>lança uma forma por vez</b>; o sistema mostra <b>já pago</b> e <b>falta pagar</b> até fechar o total.</li><li>Depois do primeiro pagamento aparecem os botões <b>"Restante em…"</b>: fecha a venda com um clique.</li><li><b>Dinheiro</b> pode ser recebido a mais (vira <b>troco</b>); <b>Pix e cartão</b> nunca passam do que falta.</li></ul></div>
+ <div class="box"><h5>Regras</h5><ul><li>Só confirma quando a soma das formas for <b>igual ao total</b> (centavos).</li><li>Até <b>6 formas</b> por venda; cada lançamento pode ser removido (×).</li><li>Mudou o <b>desconto</b> depois? Se os pagamentos passarem do novo total, o sistema avisa e pede para ajustar.</li><li>A forma "predominante" (maior valor) continua gravada na venda para os relatórios de hoje.</li></ul></div>
+ <div class="box"><h5>Já existe no sistema</h5><ul><li>O servidor <b>já aceita</b> vários pagamentos na mesma venda (usado pelo app do garçom): soma igual ao total e troco só no dinheiro.</li><li>Faltaria <b>só a tela do PDV</b> (e o cupom/NFC-e mostrar uma linha por forma).</li></ul></div>
+ <div class="box"><h5>Para validar</h5><ul><li>Limite de <b>6 formas</b> está bom?</li><li>Aceitar <b>duas vezes a mesma forma</b> (ex.: dois cartões de crédito de pessoas diferentes)? No preview aceita.</li><li>Pix/cartão no misto: apenas registrar o valor, sem integração com a maquininha (como hoje).</li></ul></div>`}
+function itens(){$('#itens').innerHTML=ITENS.map(i=>`<div class="it"><span>${i[0]}</span><b>${brl(i[1])}</b></div>`).join('');$('#totCar').textContent=brl(SUB)}
+$('#tg').onclick=()=>{const h=document.documentElement;h.dataset.theme=h.dataset.theme==='dark'?'light':'dark'};
+itens();lateral();
+</script>
+</body>
+</html>

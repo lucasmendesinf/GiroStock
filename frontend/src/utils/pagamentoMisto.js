@@ -26,7 +26,8 @@ const reais = (c) => `R$ ${(c / 100).toFixed(2).replace('.', ',')}`;
 
 // Valida o proximo lancamento. Devolve { ok, erro, pagamento } (pagamento ja em centavos, com recebido = valor quando nao informado).
 export function podeAdicionar({ forma, valorCent, recebidoCent, totalCent, pags }) {
-  if (!FORMAS_PDV.includes(forma)) return { ok: false, erro: 'Escolha a forma de pagamento.' };
+  // forma: as de sempre ('pix'...) ou uma cadastrada ('fp:<id>', ex.: voucher)
+  if (!forma || (!FORMAS_PDV.includes(forma) && !String(forma).startsWith('fp:'))) return { ok: false, erro: 'Escolha a forma de pagamento.' };
   if (pags.length >= MAX_FORMAS) return { ok: false, erro: `No máximo ${MAX_FORMAS} formas por venda.` };
   if (!(valorCent > 0)) return { ok: false, erro: 'Informe o valor desta forma.' };
   const falta = faltaCent(totalCent, pags);
@@ -46,9 +47,10 @@ export function podeConfirmarMisto({ totalCent, pags }) {
 }
 
 // Corpo de POST /sales: valores em reais com 2 casas; valor_recebido so no dinheiro.
-export function pagamentosParaApi(pags) {
+// paraApi (opcional): converte a chave da forma do PDV nos campos da API ({ forma, forma_id }).
+export function pagamentosParaApi(pags, paraApi = (f) => ({ forma: f })) {
   return pags.map((p) => ({
-    forma: p.forma, valor: centParaReais(p.valorCent),
+    ...paraApi(p.forma), valor: centParaReais(p.valorCent),
     ...(p.forma === 'dinheiro' ? { valor_recebido: centParaReais(p.recebidoCent > 0 ? p.recebidoCent : p.valorCent) } : {}),
   }));
 }

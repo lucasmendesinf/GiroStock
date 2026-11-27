@@ -33,6 +33,7 @@ import Reports from './pages/Reports.jsx';
 import Financeiro from './pages/Financeiro.jsx';
 import LojaVirtual from './pages/LojaVirtual.jsx';
 import Locations from './pages/Locations.jsx';
+import FormasPagamento from './pages/FormasPagamento.jsx';
 import Master from './pages/Master.jsx';
 import EntrarAdmin from './pages/EntrarAdmin.jsx';
 import TrocaObrigatoria from './pages/TrocaObrigatoria.jsx';
@@ -280,6 +281,7 @@ export default function App() {
       <Route path="/insumos" element={<Navigate to="/produtos" replace />} />
       <Route path="/fornecedores" element={<Private area="Estoque"><Suppliers /></Private>} />
       <Route path="/lojas" element={<Private area="Configuracoes"><Locations /></Private>} />
+      <Route path="/formas-pagamento" element={<Private area="Configuracoes"><FormasPagamento /></Private>} />
       <Route path="/usuarios" element={<Private area="Configuracoes"><Users /></Private>} />
       <Route path="/relatorios" element={<Private area="Relatorios"><Reports /></Private>} />
       <Route path="/financeiro/*" element={<Private area="Financeiro"><Financeiro /></Private>} />

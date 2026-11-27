@@ -73,10 +73,18 @@ router.get('/reports/sales-summary', requireArea('Relatorios'), async (req, res)
     params
   );
 
+  // Por forma de pagamento: bruto, taxa (gravada em cada venda) e liquido (o que, em teoria, cai no banco).
+  // As 4 de sempre agrupam pelo tipo (vendas antigas e novas juntas); vouchers/outras, por forma cadastrada.
   const porForma = await pool.query(
-    `SELECT vp.forma AS forma_pagamento, COALESCE(SUM(vp.valor), 0) AS total, COUNT(*)::int AS quantidade
-     FROM sales s JOIN v_sale_pagamentos vp ON vp.sale_id = s.id WHERE ${where}
-     GROUP BY vp.forma`,
+    `SELECT CASE WHEN vp.forma IN ('voucher', 'outro') THEN 'fp:' || vp.forma_id::text ELSE vp.forma::text END AS chave,
+            MIN(vp.forma::text) AS forma_pagamento, MIN(vp.forma_id::text) AS forma_id,
+            COALESCE(MAX(fp.nome) FILTER (WHERE vp.forma IN ('voucher', 'outro')), MAX(fs.nome)) AS nome,
+            COALESCE(SUM(vp.valor), 0) AS total, COALESCE(SUM(vp.taxa_valor), 0) AS taxa, COUNT(*)::int AS quantidade
+     FROM sales s JOIN v_sale_pagamentos vp ON vp.sale_id = s.id
+     LEFT JOIN formas_pagamento fp ON fp.id = vp.forma_id
+     LEFT JOIN formas_pagamento fs ON fs.tenant_id = s.tenant_id AND fs.sistema AND fs.tipo = vp.forma::text
+     WHERE ${where}
+     GROUP BY 1 ORDER BY SUM(vp.valor) DESC`,
     params
   );
 
@@ -102,8 +110,13 @@ router.get('/reports/sales-summary', requireArea('Relatorios'), async (req, res)
       maxQtd = r.quantidade;
       formaMaisUsada = r.forma_pagamento;
     }
-    return { forma_pagamento: r.forma_pagamento, total: Number(r.total), quantidade: r.quantidade, percentual: pct };
+    const taxa = Number(Number(r.taxa).toFixed(2));
+    return {
+      forma_pagamento: r.forma_pagamento, forma_id: r.forma_id && r.chave.startsWith('fp:') ? r.forma_id : null, nome: r.nome || null,
+      total: Number(r.total), taxa, liquido: Number((Number(r.total) - taxa).toFixed(2)), quantidade: r.quantidade, percentual: pct,
+    };
   });
+  const totalTaxas = Number(quebra.reduce((t, r) => t + r.taxa, 0).toFixed(2));
 
   res.json({
     total_vendido: totalVendido,
@@ -120,6 +133,8 @@ router.get('/reports/sales-summary', requireArea('Relatorios'), async (req, res)
     total_cancelado: Number(canceladas.rows[0].total),
     forma_pagamento_mais_usada: formaMaisUsada,
     quebra_por_forma_pagamento: quebra,
+    total_taxas: totalTaxas,
+    total_liquido: Number((quebra.reduce((t, r) => t + r.total, 0) - totalTaxas).toFixed(2)),
   });
 });
 
@@ -185,6 +200,7 @@ router.get('/reports/cash-sessions', requireArea('Relatorios'), async (req, res)
             COALESCE(v.total, 0) AS total_vendido,
             COALESCE(v.dinheiro, 0) AS dinheiro, COALESCE(v.dinheiro_garcom, 0) AS dinheiro_garcom, COALESCE(v.pix, 0) AS pix,
             COALESCE(v.credito, 0) AS cartao_credito, COALESCE(v.debito, 0) AS cartao_debito,
+            COALESCE(v.outras, 0) AS outras_formas, COALESCE(v.taxas, 0) AS taxas,
             COALESCE(m.sangrias, 0) AS sangrias, COALESCE(m.suprimentos, 0) AS suprimentos
      FROM cash_sessions cs
      JOIN cash_registers cr ON cr.id = cs.cash_register_id
@@ -198,7 +214,9 @@ router.get('/reports/cash-sessions', requireArea('Relatorios'), async (req, res)
               SUM(vp.valor) FILTER (WHERE vp.forma = 'dinheiro' AND NOT vp.entra_no_caixa) AS dinheiro_garcom,
               SUM(vp.valor) FILTER (WHERE vp.forma = 'pix') AS pix,
               SUM(vp.valor) FILTER (WHERE vp.forma = 'cartao_credito') AS credito,
-              SUM(vp.valor) FILTER (WHERE vp.forma = 'cartao_debito') AS debito
+              SUM(vp.valor) FILTER (WHERE vp.forma = 'cartao_debito') AS debito,
+              SUM(vp.valor) FILTER (WHERE vp.forma IN ('voucher', 'outro')) AS outras,
+              SUM(vp.taxa_valor) AS taxas
        FROM sales s JOIN v_sale_pagamentos vp ON vp.sale_id = s.id WHERE s.cash_session_id = cs.id AND s.status = 'concluida'
      ) v ON true
      LEFT JOIN LATERAL (

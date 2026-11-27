@@ -202,6 +202,11 @@ function AbaVendas({ query, onAbrirVenda }) {
       top.map((t, i) => [i + 1, t.nome, t.unidade, numeroCsv(t.quantidade), numeroCsv(t.faturamento), numeroCsv(t.lucro)]));
   }
 
+  const nomeForma = (r) => r.nome || FORMA_PAGAMENTO[r.forma_pagamento] || r.forma_pagamento;
+  function exportarFormas() {
+    baixarCsv(nomeCsv('vendas_por_forma_de_pagamento', query), ['Forma', 'Vendas', 'Valor bruto (R$)', 'Taxa (R$)', 'Líquido (R$)', '% do total'],
+      resumo.quebra_por_forma_pagamento.map((r) => [nomeForma(r), r.quantidade, numeroCsv(r.total), numeroCsv(r.taxa || 0), numeroCsv(r.liquido ?? r.total), numeroCsv(r.percentual)]));
+  }
   return (
     <>
       {resumo && (
@@ -214,22 +219,45 @@ function AbaVendas({ query, onAbrirVenda }) {
           <div className="card"><h4>Descontos</h4><p>{brl(resumo.total_descontos)}</p></div>
           <div className="card"><h4>Canceladas</h4><p>{resumo.vendas_canceladas}</p><span className="muted">{brl(resumo.total_cancelado)}</span></div>
           <div className="card"><h4>Forma mais usada</h4><p className="p-menor">{FORMA_PAGAMENTO[resumo.forma_pagamento_mais_usada] || '—'}</p></div>
+          <div className="card"><h4>Taxas das formas de pagamento</h4><p>{brl(resumo.total_taxas || 0)}</p><span className="muted">cobradas por maquininha / voucher</span></div>
+          <div className="card"><h4>Líquido a receber</h4><p>{brl(resumo.total_liquido ?? resumo.total_vendido)}</p><span className="muted">vendido − taxas</span></div>
         </div>
       )}
 
+      <div className="card">
+        <div className="card-titulo-acoes"><h3>Por forma de pagamento</h3>{resumo && resumo.quebra_por_forma_pagamento.length > 0 && <button type="button" className="btn-link" onClick={exportarFormas}>Exportar CSV</button>}</div>
+        {resumo && resumo.quebra_por_forma_pagamento.length === 0 && <Vazio>Sem vendas no período.</Vazio>}
+        {resumo && resumo.quebra_por_forma_pagamento.length > 0 && (
+          <div className="tabela-wrap">
+            <table className="compacta rel-formas">
+              <thead><tr><th>Forma</th><th className="num">Vendas</th><th className="num">Valor bruto</th><th className="num">Taxa cobrada</th><th className="num">Líquido (cai no banco)</th><th className="num">% do total</th></tr></thead>
+              <tbody>
+                {resumo.quebra_por_forma_pagamento.map((r) => (
+                  <tr key={r.forma_id || r.forma_pagamento}>
+                    <td><b>{nomeForma(r)}</b></td>
+                    <td className="num">{r.quantidade}</td>
+                    <td className="num">{brl(r.total)}</td>
+                    <td className="num">{r.taxa > 0 ? <span className="fp-taxa">− {brl(r.taxa)}</span> : <span className="muted">—</span>}</td>
+                    <td className="num"><b>{brl(r.liquido ?? r.total)}</b></td>
+                    <td className="num">{pct(r.percentual)}</td>
+                  </tr>
+                ))}
+                <tr className="cb-total">
+                  <td><b>Total</b></td>
+                  <td className="num">{resumo.quebra_por_forma_pagamento.reduce((t, r) => t + r.quantidade, 0)}</td>
+                  <td className="num"><b>{brl(resumo.quebra_por_forma_pagamento.reduce((t, r) => t + r.total, 0))}</b></td>
+                  <td className="num">{resumo.total_taxas > 0 ? <span className="fp-taxa">− {brl(resumo.total_taxas)}</span> : '—'}</td>
+                  <td className="num"><b>{brl(resumo.total_liquido ?? resumo.total_vendido)}</b></td>
+                  <td />
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="form-hint">A taxa de cada venda é a da forma de pagamento no dia da venda (Configurações → Formas de pagamento). Vendas feitas antes de cadastrar a taxa aparecem sem taxa.</p>
+      </div>
+
       <div className="grid-2">
-        <div className="card">
-          <h3>Por forma de pagamento</h3>
-          {resumo && resumo.quebra_por_forma_pagamento.length === 0 && <Vazio>Sem vendas no período.</Vazio>}
-          <ul className="lista-simples">
-            {resumo && resumo.quebra_por_forma_pagamento.map((r) => (
-              <li key={r.forma_pagamento}>
-                <span>{FORMA_PAGAMENTO[r.forma_pagamento]} <span className="muted">· {r.quantidade} venda(s)</span></span>
-                <span><strong>{brl(r.total)}</strong> <span className="muted">{pct(r.percentual)}</span></span>
-              </li>
-            ))}
-          </ul>
-        </div>
         <div className="card">
           <div className="card-titulo-acoes"><h3>Produtos mais vendidos</h3>{top.length > 0 && <button type="button" className="btn-link" onClick={exportarTop}>Exportar CSV</button>}</div>
           {top.length === 0 && <Vazio>Sem vendas no período.</Vazio>}
@@ -278,10 +306,10 @@ function AbaCaixas({ query }) {
 
   function exportarCaixas() {
     baixarCsv(nomeCsv('fechamentos_de_caixa', query),
-      ['Loja', 'PDV', 'Aberto por', 'Abertura', 'Fechamento', 'Vendas (qtd)', 'Total vendido (R$)', 'Dinheiro (R$)', 'Pix (R$)', 'Cartão crédito (R$)', 'Cartão débito (R$)',
+      ['Loja', 'PDV', 'Aberto por', 'Abertura', 'Fechamento', 'Vendas (qtd)', 'Total vendido (R$)', 'Dinheiro (R$)', 'Pix (R$)', 'Cartão crédito (R$)', 'Cartão débito (R$)', 'Voucher / outras (R$)', 'Taxas (R$)',
         'Sangrias (R$)', 'Suprimentos (R$)', 'Esperado (R$)', 'Contado (R$)', 'Diferença (R$)'],
       sessoes.map((s) => [s.location_nome, s.terminal_nome, s.aberto_por, dataHora(s.aberto_em), s.fechado_em ? dataHora(s.fechado_em) : 'aberto', s.vendas,
-        numeroCsv(s.total_vendido), numeroCsv(s.dinheiro), numeroCsv(s.pix), numeroCsv(s.cartao_credito), numeroCsv(s.cartao_debito), numeroCsv(s.sangrias), numeroCsv(s.suprimentos),
+        numeroCsv(s.total_vendido), numeroCsv(s.dinheiro), numeroCsv(s.pix), numeroCsv(s.cartao_credito), numeroCsv(s.cartao_debito), numeroCsv(s.outras_formas || 0), numeroCsv(s.taxas || 0), numeroCsv(s.sangrias), numeroCsv(s.suprimentos),
         s.fechado_em ? numeroCsv(s.valor_esperado_fechamento) : '', s.fechado_em ? numeroCsv(s.valor_informado_fechamento) : '', s.diferenca === null ? '' : numeroCsv(s.diferenca)]));
   }
   useEffect(() => {
@@ -298,7 +326,7 @@ function AbaCaixas({ query }) {
           <thead>
             <tr>
               <th>Caixa</th><th>Abertura → fechamento</th><th className="num">Vendas</th>
-              <th className="num">Dinheiro</th><th className="num">Pix</th><th className="num">Cartões</th>
+              <th className="num">Dinheiro</th><th className="num">Pix</th><th className="num">Cartões</th><th className="num">Voucher / outras</th><th className="num">Taxas</th>
               <th className="num">Sangria / Supr.</th><th className="num">Esperado</th><th className="num">Contado</th><th className="num">Diferença</th>
             </tr>
           </thead>
@@ -313,6 +341,8 @@ function AbaCaixas({ query }) {
                   <td className="num">{brl(s.dinheiro)}</td>
                   <td className="num">{brl(s.pix)}</td>
                   <td className="num">{brl(Number(s.cartao_credito) + Number(s.cartao_debito))}</td>
+                  <td className="num">{Number(s.outras_formas) > 0 ? brl(s.outras_formas) : '—'}</td>
+                  <td className="num">{Number(s.taxas) > 0 ? <span className="fp-taxa">−{brl(s.taxas)}</span> : '—'}</td>
                   <td className="num">−{brl(s.sangrias)}<div className="celula-sub">+{brl(s.suprimentos)}</div></td>
                   <td className="num">{s.fechado_em ? brl(s.valor_esperado_fechamento) : '—'}</td>
                   <td className="num">{s.fechado_em ? brl(s.valor_informado_fechamento) : '—'}</td>

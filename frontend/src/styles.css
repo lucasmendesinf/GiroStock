@@ -2126,3 +2126,9 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .ajuda-impressao code { font-size: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; overflow-wrap: anywhere; }
 .ajuda-impressao-cmd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .ajuda-impressao-cmd code { padding: 6px 8px; }
+
+/* Formas de pagamento (cadastro com taxa) */
+.fp-topo { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.fp-tabela td, .fp-tabela th { white-space: nowrap; }
+.fp-taxa { color: var(--warn); font-weight: 700; }
+.fp-exemplo { padding: 10px 12px; border-radius: 10px; background: var(--panel-alt); border: 1px solid var(--line); font-size: 13px; }

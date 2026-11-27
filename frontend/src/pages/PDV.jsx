@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { api } from '../api/client';
 import { requestFullscreen, isFullscreen as checkIsFullscreen } from '../utils/fullscreen';
 import { brl, qtd, parseNumero, dataHora, UNIDADES_INTEIRAS, FORMA_PAGAMENTO } from '../utils/format';
+import { useFormasPagamento } from '../utils/formasPagamento';
 import { calcularPreco } from '../utils/faixas.js';
 import { centParaTexto, excessoCent, faltaCent, pagamentosParaApi, paraCentavos, podeAdicionar, podeConfirmarMisto, totalPagoCent, trocoCent } from '../utils/pagamentoMisto.js';
 import { useToast, useConfirm } from '../context/UiContext.jsx';
@@ -30,7 +31,6 @@ function StatusNota({ nota, onTentar }) {
     </div>
   );
 }
-const FORMAS = ['pix', 'cartao_credito', 'cartao_debito', 'dinheiro'];
 // "3*7891234567890" ou "0,350*7891234567890": quantidade antes do asterisco.
 const RE_QTD = /^(\d+(?:[.,]\d+)?)\s*\*\s*(.+)$/;
 
@@ -535,6 +535,9 @@ export default function PDV() {
   // ---------- pagamento ----------
   const [pagamentoAberto, setPagamentoAberto] = useState(false);
   const [formaPagamento, setFormaPagamento] = useState(null);
+  // Formas ativas da empresa (as de sempre + vouchers/outras cadastradas em Configuracoes -> Formas de pagamento)
+  const { formas: formasAtivas, rotulo: rotuloForma, rotuloPagamento, paraApi: formaParaApi } = useFormasPagamento();
+  const FORMAS = formasAtivas.map((f) => f.chave);
   const [valorRecebido, setValorRecebido] = useState('');
   const [descontoTexto, setDescontoTexto] = useState('');
   // Pagamento misto (dividir a venda em mais de uma forma): lancamentos em centavos; valorForma null = "o que falta"
@@ -652,9 +655,11 @@ export default function PDV() {
         itens: cart.map((i) => ({ product_id: i.id, quantidade: i.quantidade, faixa_id: faixaParaEnviar(i), observacao: i.tem_ficha_tecnica ? (i.observacao || '').trim() : undefined, complementos: (i.complementos || []).map((c) => ({ id: c.id, quantidade: c.quantidade })) })),
         desconto,
       };
-      if (misto) payload.pagamentos = pagamentosParaApi(pags);
+      if (misto) payload.pagamentos = pagamentosParaApi(pags, formaParaApi);
       else {
-        payload.forma_pagamento = formaPagamento;
+        const fa = formaParaApi(formaPagamento);
+        payload.forma_pagamento = fa.forma;
+        if (fa.forma_id) payload.forma_id = fa.forma_id;
         if (formaPagamento === 'dinheiro') payload.valor_recebido = recebido;
       }
       const venda = await api.post('/sales', payload);
@@ -763,7 +768,7 @@ export default function PDV() {
         const digitandoNoModal = alvo === 'INPUT' && e.target.closest && e.target.closest('.modal');
         const digitando = ['INPUT', 'TEXTAREA', 'SELECT'].includes(alvo);
         if (e.key.toLowerCase() === 'm' && !digitando && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); alternarMisto(); return; }
-        if (['1', '2', '3', '4'].includes(e.key) && !digitandoNoModal) { e.preventDefault(); escolherForma(FORMAS[Number(e.key) - 1]); return; }
+        if (/^[1-9]$/.test(e.key) && Number(e.key) <= FORMAS.length && !digitandoNoModal) { e.preventDefault(); escolherForma(FORMAS[Number(e.key) - 1]); return; }
         if (e.key === 'F2') { e.preventDefault(); finalizarVenda(); return; }
         // Enter: no misto adiciona o pagamento enquanto falta pagar e confirma quando fechou
         if (e.key === 'Enter' && alvo !== 'BUTTON') { e.preventDefault(); if (misto && faltaC > 0) adicionarPagamento(); else finalizarVenda(); }
@@ -1121,7 +1126,7 @@ export default function PDV() {
           <div className="formas-pagamento">
             {FORMAS.map((f, idx) => (
               <button key={f} type="button" className={formaPagamento === f ? 'ativo' : ''} onClick={() => escolherForma(f)}>
-                <kbd>{idx + 1}</kbd> {FORMA_PAGAMENTO[f]}
+                {idx < 9 && <kbd>{idx + 1}</kbd>} {rotuloForma(f)}
               </button>
             ))}
           </div>
@@ -1159,9 +1164,9 @@ export default function PDV() {
                 <ul className="pdv-misto-lista" aria-label="Pagamentos lançados">
                   {pags.map((p, i) => (
                     <li key={i}>
-                      <span>{FORMA_PAGAMENTO[p.forma]}{p.forma === 'dinheiro' && p.recebidoCent > p.valorCent ? <small> recebido {brl(p.recebidoCent / 100)} · troco {brl((p.recebidoCent - p.valorCent) / 100)}</small> : null}</span>
+                      <span>{rotuloForma(p.forma)}{p.forma === 'dinheiro' && p.recebidoCent > p.valorCent ? <small> recebido {brl(p.recebidoCent / 100)} · troco {brl((p.recebidoCent - p.valorCent) / 100)}</small> : null}</span>
                       <strong>{brl(p.valorCent / 100)}</strong>
-                      <button type="button" className="btn-link perigo" aria-label={`Remover ${FORMA_PAGAMENTO[p.forma]} ${brl(p.valorCent / 100)}`} onClick={() => removerPagamento(i)}>×</button>
+                      <button type="button" className="btn-link perigo" aria-label={`Remover ${rotuloForma(p.forma)} ${brl(p.valorCent / 100)}`} onClick={() => removerPagamento(i)}>×</button>
                     </li>
                   ))}
                 </ul>
@@ -1186,7 +1191,7 @@ export default function PDV() {
                   ) : (
                     <div className="trocos-rapidos" role="group" aria-label="Restante em">
                       <span className="muted">Restante em:</span>
-                      {FORMAS.map((f) => <button type="button" key={f} onClick={() => restanteEm(f)}>{FORMA_PAGAMENTO[f]}</button>)}
+                      {FORMAS.map((f) => <button type="button" key={f} onClick={() => restanteEm(f)}>{rotuloForma(f)}</button>)}
                     </div>
                   )}
                   {formaPagamento === 'dinheiro' && (
@@ -1257,9 +1262,9 @@ export default function PDV() {
           <div className="pagamento-resumo">
             {sucesso.pagamentos && sucesso.pagamentos.length > 1
               ? sucesso.pagamentos.map((p, i) => (
-                <div key={i}><span>{FORMA_PAGAMENTO[p.forma]}{pagsVenda && pagsVenda[i] && pagsVenda[i].forma === 'dinheiro' && pagsVenda[i].recebidoCent > pagsVenda[i].valorCent ? ` (recebido ${brl(pagsVenda[i].recebidoCent / 100)})` : ''}</span><span>{brl(p.valor)}</span></div>
+                <div key={i}><span>{rotuloPagamento(p)}{pagsVenda && pagsVenda[i] && pagsVenda[i].forma === 'dinheiro' && pagsVenda[i].recebidoCent > pagsVenda[i].valorCent ? ` (recebido ${brl(pagsVenda[i].recebidoCent / 100)})` : ''}</span><span>{brl(p.valor)}</span></div>
               ))
-              : <div><span>Forma</span><span>{FORMA_PAGAMENTO[sucesso.forma_pagamento]}</span></div>}
+              : <div><span>Forma</span><span>{rotuloPagamento((sucesso.pagamentos && sucesso.pagamentos[0]) || { forma: sucesso.forma_pagamento })}</span></div>}
             {Number(sucesso.desconto) > 0 && <div><span>Desconto</span><span>− {brl(sucesso.desconto)}</span></div>}
             <div className="pagamento-total"><span>Total</span><strong>{brl(sucesso.total)}</strong></div>
             {sucesso.troco !== null && <div className="troco destaque"><span>Troco</span><strong>{brl(sucesso.troco)}</strong></div>}

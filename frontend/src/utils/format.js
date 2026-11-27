@@ -65,6 +65,8 @@ export const FORMA_PAGAMENTO = {
   cartao_debito: 'Cartão de débito',
   dinheiro: 'Dinheiro',
   online: 'Pago online (iFood)',
+  voucher: 'Voucher / ticket',
+  outro: 'Outra forma',
 };
 
 // Telefone so com digitos -> (11) 91234-5678.

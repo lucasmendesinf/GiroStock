@@ -15,6 +15,7 @@ export const TELAS = [
   { path: '/produtos', label: 'Produtos & Estoque', area: 'Estoque' },
   { path: '/fornecedores', label: 'Fornecedores', area: 'Estoque' },
   { path: '/lojas', label: 'Lojas & PDVs', area: 'Configuracoes' },
+  { path: '/formas-pagamento', label: 'Formas de pagamento', area: 'Configuracoes' },
   { path: '/usuarios', label: 'Usuários', area: 'Configuracoes' },
   { path: '/relatorios', label: 'Relatórios', area: 'Relatorios' },
   { path: '/financeiro', label: 'Financeiro', area: 'Financeiro' },

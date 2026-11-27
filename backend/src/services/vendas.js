@@ -6,13 +6,15 @@ const { HttpError } = require('../utils/http');
 const lotes = require('./lotes');
 const { reservadosDaLoja } = require('../utils/reservas');
 const precos = require('./precos');
+const formasPagamento = require('./formasPagamento');
 const {
   carregarComposicao, consumoDaLinha, consumoDasLinhas, custoUnitario, validarComplementos, precoDosComplementos,
   idsDeComplementos, saldosDaLoja, faltasDoConsumo,
 } = require('./consumo');
 
 // 'online' = pago na plataforma (iFood...): so por pedido de plataforma; nao entra no dinheiro do caixa.
-const FORMAS_PAGAMENTO = ['pix', 'cartao_credito', 'cartao_debito', 'dinheiro', 'online'];
+// voucher/outro: formas cadastradas pela empresa (sempre com forma_id). online: pago na plataforma/site.
+const FORMAS_PAGAMENTO = ['pix', 'cartao_credito', 'cartao_debito', 'dinheiro', 'online', 'voucher', 'outro'];
 
 // Junta linhas repetidas do mesmo produto (ex: 4 + 4) numa so. Antes, cada linha
 // era validada contra o saldo separadamente e a venda passava do estoque.
@@ -193,7 +195,7 @@ async function registrarVenda(client, user, dados) {
         if (!(recebido >= valor)) throw new HttpError(400, `valor recebido em dinheiro (${recebido}) deve ser maior ou igual à parte paga em dinheiro (${valor})`);
         trocoP = Number((recebido - valor).toFixed(2));
       }
-      return { forma: p.forma, valor, valor_recebido: recebido, troco: trocoP, comanda_pagamento_id: p.comanda_pagamento_id || null, recebido_por: p.recebido_por || null, entra_no_caixa: p.entra_no_caixa !== false };
+      return { forma: p.forma, forma_id: p.forma_id || null, valor, valor_recebido: recebido, troco: trocoP, comanda_pagamento_id: p.comanda_pagamento_id || null, recebido_por: p.recebido_por || null, entra_no_caixa: p.entra_no_caixa !== false };
     });
     const somaCent = pagamentosFinal.reduce((x, p) => x + Math.round(p.valor * 100), 0);
     if (somaCent !== Math.round(total * 100)) throw new HttpError(400, `a soma dos pagamentos (${(somaCent / 100).toFixed(2)}) deve ser igual ao total da venda (${total.toFixed(2)})`);
@@ -215,7 +217,12 @@ async function registrarVenda(client, user, dados) {
     troco = Number((recebido - total).toFixed(2));
   }
   // venda paga no site (sem caixa): o valor nao entra em nenhum caixa
-  if (!usaPagamentos) pagamentosFinal = [{ forma: forma_pagamento, valor: total, valor_recebido: valorRecebidoFinal, troco, comanda_pagamento_id: null, recebido_por: null, entra_no_caixa: !semCaixa }];
+  if (!usaPagamentos) pagamentosFinal = [{ forma: forma_pagamento, forma_id: dados.forma_id || null, valor: total, valor_recebido: valorRecebidoFinal, troco, comanda_pagamento_id: null, recebido_por: null, entra_no_caixa: !semCaixa }];
+
+  // Forma cadastrada de cada pagamento (Configuracoes -> Formas de pagamento) e a taxa deste momento (fica gravada na venda).
+  pagamentosFinal = await formasPagamento.resolverPagamentos(client, user.tenantId, pagamentosFinal);
+  if (!usaPagamentos) formaPredominante = pagamentosFinal[0].forma;
+  else formaPredominante = pagamentosFinal.reduce((m, p) => (p.valor >= m.valor ? p : m), pagamentosFinal[0]).forma;
 
   // Consumo total da venda (produtos com estoque proprio e insumos), validado contra o disponivel DA LOJA do terminal:
   // saldo menos o reservado por pedidos em aberto (a reserva do pedido que esta sendo finalizado vira baixa).
@@ -271,9 +278,11 @@ async function registrarVenda(client, user, dados) {
   if (evento.rows.length) await client.query(`UPDATE sales SET evento_id = $1 WHERE id = $2`, [evento.rows[0].id, saleId]);
   for (const p of pagamentosFinal) {
     await client.query(
-      `INSERT INTO sale_payments (tenant_id, sale_id, forma, valor, valor_recebido, troco, comanda_pagamento_id, recebido_por, entra_no_caixa)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [user.tenantId, saleId, p.forma, p.valor, p.valor_recebido, p.troco, p.comanda_pagamento_id, p.recebido_por, p.entra_no_caixa]
+      `INSERT INTO sale_payments (tenant_id, sale_id, forma, valor, valor_recebido, troco, comanda_pagamento_id, recebido_por, entra_no_caixa,
+                                 forma_id, taxa_pct, taxa_fixa, taxa_valor)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      [user.tenantId, saleId, p.forma, p.valor, p.valor_recebido, p.troco, p.comanda_pagamento_id, p.recebido_por, p.entra_no_caixa,
+        p.forma_id, p.taxa_pct, p.taxa_fixa, p.taxa_valor]
     );
   }
 

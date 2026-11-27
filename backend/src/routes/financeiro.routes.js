@@ -405,6 +405,11 @@ router.put('/financeiro/formas/:forma', async (req, res) => {
      ON CONFLICT (tenant_id, forma) DO UPDATE SET prazo_dias = EXCLUDED.prazo_dias, taxa_pct = EXCLUDED.taxa_pct, conta_id = EXCLUDED.conta_id`,
     [req.user.tenantId, f.forma, prazo, taxa, conta]
   );
+  // As 4 de sempre: a taxa e o prazo sao os mesmos do cadastro de formas de pagamento (um lugar so para a taxa).
+  if (['dinheiro', 'pix', 'cartao_credito', 'cartao_debito'].includes(f.forma)) {
+    await require('../services/formasPagamento').garantir(pool, req.user.tenantId);
+    await pool.query(`UPDATE formas_pagamento SET taxa_pct = $3, prazo_dias = $4, atualizado_em = now() WHERE tenant_id = $1 AND sistema AND tipo = $2`, [req.user.tenantId, f.forma, taxa, prazo]);
+  }
   await logAudit(pool, { tenantId: req.user.tenantId, usuarioId: req.user.id, acao: 'fin_forma_editar', recurso: 'fin_formas_recebimento', recursoId: null, detalhes: { forma: f.forma, prazo_dias: prazo, taxa_pct: taxa } });
   res.json({ forma: f.forma, nome: f.nome, prazo_dias: prazo, taxa_pct: taxa, conta_id: conta });
 });

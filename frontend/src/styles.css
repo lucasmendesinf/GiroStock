@@ -2112,3 +2112,8 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .ean-img { margin-top: 6px; }
 .ean-img-previa { display: flex; gap: 12px; align-items: flex-start; margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-alt); }
 .ean-img-previa img { width: 96px; height: 96px; object-fit: contain; border-radius: 8px; background: #fff; flex: none; }
+
+/* Aviso de pedido: item sem vinculo (ainda nao entrou) e pedido ja aceito na plataforma */
+.aviso-pedido.pendencia { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }
+.aviso-pedido-alerta { color: var(--err); font-weight: 700; white-space: normal; }
+.aviso-pedido-aceito { color: var(--ok); font-weight: 700; }

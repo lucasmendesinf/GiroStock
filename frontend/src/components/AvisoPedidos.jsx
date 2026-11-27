@@ -97,7 +97,7 @@ export default function AvisoPedidos() {
         if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
           for (const p of chegaram.slice(0, 3)) {
             try {
-              const n = new Notification(`Novo pedido ${NOME[p.origem] || ''} #${p.codigo_externo || p.numero}`, {
+              const n = new Notification(`${p.pendencia ? 'Pedido com item sem vínculo' : 'Novo pedido'} ${NOME[p.origem] || ''} #${p.codigo_externo || p.numero}`, {
                 body: `${p.location_nome}${p.cliente_nome ? ` · ${p.cliente_nome}` : ''} · ${brl(p.total)}`, tag: `pedido-${p.id}`,
               });
               n.onclick = () => { window.focus(); n.close(); };
@@ -105,8 +105,11 @@ export default function AvisoPedidos() {
           }
         }
       }
-    } else if (pendentes.length && Date.now() - ultimoSom.current >= REPETIR_MS - 3000) { // folga: o relogio confere de 10 em 10 s
-      tocar(new Set(pendentes.map((p) => p.origem)));
+    } else {
+      // Repete o som so do que ainda espera alguem: pedido nao aceito na plataforma e item sem vinculo.
+      // Ja aceito (automatico ou manual) toca so na chegada.
+      const esperando = pendentes.filter((p) => !p.aceito);
+      if (esperando.length && Date.now() - ultimoSom.current >= REPETIR_MS - 3000) tocar(new Set(esperando.map((p) => p.origem))); // folga: o relogio confere de 10 em 10 s
     }
   }, [ativo, tocar]);
 
@@ -129,7 +132,8 @@ export default function AvisoPedidos() {
   }
   function abrir(p) {
     dispensar(p.id);
-    if (p.do_site) navigate('/loja-virtual/pedidos', { state: { abrir: p.id } });
+    if (p.pendencia) navigate('/pedidos', { state: { vincular: { id: p.pendencia_id, location_id: p.location_id } } });
+    else if (p.do_site) navigate('/loja-virtual/pedidos', { state: { abrir: p.id } });
     else navigate('/pedidos', { state: { abrir: p.id } });
   }
   function dispensarTodos() {
@@ -151,18 +155,20 @@ export default function AvisoPedidos() {
         </button>
       )}
       {mostrar.map((p) => (
-        <div key={p.id} className={`aviso-pedido origem-${p.origem}`}>
+        <div key={p.id} className={`aviso-pedido origem-${p.origem}${p.pendencia ? ' pendencia' : ''}`}>
           <span className="aviso-pedido-icone" aria-hidden="true">{p.origem === 'ifood' ? 'iF' : p.origem === '99food' ? '99' : '🛍'}</span>
           <button type="button" className="aviso-pedido-corpo" onClick={() => abrir(p)}>
             <span className="aviso-pedido-topo">
-              <b>Novo pedido · {NOME[p.origem]}{p.do_site ? ' (site)' : ''}</b>
+              <b>{p.pendencia === 'vinculo' ? '⚠ Item sem vínculo' : p.pendencia === 'erro' ? '⚠ Pedido com erro' : 'Novo pedido'} · {NOME[p.origem]}{p.do_site ? ' (site)' : ''}</b>
               <small>{quandoChegou(p.criado_em, agora)}</small>
             </span>
+            {p.pendencia && <span className="aviso-pedido-linha aviso-pedido-alerta">Ainda não entrou: vincule o item ao produto. {NOME[p.origem]} cancela se ninguém aceitar em poucos minutos.</span>}
+            {p.aceito && <span className="aviso-pedido-linha aviso-pedido-aceito">✔ Já aceito {p.origem === '99food' ? 'na' : 'no'} {NOME[p.origem]}</span>}
             <span className="aviso-pedido-linha">#{p.codigo_externo || p.numero}{p.cliente_nome ? ` · ${p.cliente_nome}` : ''}</span>
             <span className="aviso-pedido-linha aviso-pedido-sub">
               {p.itens} {p.itens === 1 ? 'item' : 'itens'} · {brl(p.total)} · {p.tipo === 'entrega' ? 'Entrega' : p.tipo === 'retirada' ? 'Retirada' : p.tipo} · {p.location_nome}
             </span>
-            <span className="aviso-pedido-abrir">Abrir pedido ›</span>
+            <span className="aviso-pedido-abrir">{p.pendencia ? 'Vincular agora ›' : 'Abrir pedido ›'}</span>
           </button>
           <button type="button" className="aviso-pedido-fechar" aria-label={`Fechar aviso do pedido ${p.codigo_externo || p.numero}`} onClick={() => dispensar(p.id)}>×</button>
         </div>

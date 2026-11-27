@@ -38,6 +38,7 @@ const LOJA_PONTO = { lat: -23.55052, lng: -46.633308 };
 const cotacoesSim = new Map(); // quoteId -> { merchantId, lat, lng, valor }
 const entregasSim = new Map(); // id -> { merchantId, corpo, status, rastreio }
 let shippingDesligado = false;
+let falharBuscas = 0; // controle de teste: as proximas N buscas de pedido respondem 500 (o GiroStock nao pode perder o evento)
 const CURTO = { REQUEST_DRIVER: 'RDR', ASSIGN_DRIVER: 'ADR', REQUEST_DRIVER_SUCCESS: 'RDS', REQUEST_DRIVER_FAILED: 'RDF', GOING_TO_ORIGIN: 'GTO', ARRIVED_AT_ORIGIN: 'AAO',
   COLLECTED: 'CLT', DELIVERY_IN_TRANSIT: 'DIT', ARRIVED_AT_DESTINATION: 'AAD', DELIVERY_DROP_CODE_REQUESTED: 'DDCR', DELIVERY_CONCLUDED: 'CON', CANCELLATION_REQUESTED: 'CAR', CANCELLED: 'CAN' };
 function eventoEntrega(fullCode, idEntrega, metadata) {
@@ -183,12 +184,21 @@ async function atender(metodo, endereco, headers = {}, corpo = {}) {
       return responder(200, { ok: true, status: e.status });
     }
     if (c === '/_sim/eventos') return responder(200, eventos);
+    // controles de teste: falhar buscas de pedido, apagar as categorias do cardapio (como apagar no portal)
+    if (c === '/_sim/falhar-buscas' && metodo === 'POST') { falharBuscas = Number(b.vezes) || 1; return responder(200, { falharBuscas }); }
+    if (c === '/_sim/cardapio/apagar-categorias' && metodo === 'POST') {
+      const mer = url.searchParams.get('merchantId');
+      categoriasSim.set(mer, []);
+      if (itensSim.has(mer)) itensSim.set(mer, new Map());
+      return responder(200, { ok: true });
+    }
     if (c === '/_sim/cardapio') return responder(200, Object.fromEntries([...itensSim].map(([mm, mapa]) => [mm, { categorias: categoriasSim.get(mm) || [], itens: Object.fromEntries(mapa) }])));
     if (c === '/_sim/catalogo') return responder(200, Object.fromEntries([...catalogo].map(([m, mapa]) => [m, Object.fromEntries(mapa)])));
-    let m = c.match(/^\/_sim\/pedidos\/([^/]+)\/(cancelar-cliente|disputa|concluir)$/);
+    let m = c.match(/^\/_sim\/pedidos\/([^/]+)\/(cancelar-cliente|disputa|concluir|repetir)$/);
     if (m && metodo === 'POST') {
       const p = pedidos.get(m[1]);
       if (!p) return responder(404, {});
+      if (m[2] === 'repetir') evento('PLC', p); // o iFood pode entregar o mesmo pedido mais de uma vez
       if (m[2] === 'cancelar-cliente') evento('CAN', p, { reason: 'Cliente desistiu' });
       if (m[2] === 'concluir') evento('CON', p);
       if (m[2] === 'disputa') { const disputeId = id(); disputas.set(disputeId, p.id); evento('HSD', p, { disputeId, action: 'CANCELLATION', message: 'Cliente pediu para cancelar', timeoutAction: 'ACCEPT_CANCELLATION', expiresAt: new Date(Date.now() + 5 * 60e3).toISOString(), acceptCancellationReasons: ['CUSTOMER_REQUEST'] }); }
@@ -304,7 +314,10 @@ async function atender(metodo, endereco, headers = {}, corpo = {}) {
       if (!p && leniente && m[2] && m[2] !== 'cancellationReasons') return responder(202, { status: 'ACCEPTED' });
       if (!p) return responder(404, { error: { message: 'pedido não encontrado' } });
       const a = m[2];
-      if (!a && metodo === 'GET') return responder(200, p);
+      if (!a && metodo === 'GET') {
+        if (falharBuscas > 0) { falharBuscas -= 1; return responder(500, { error: { message: 'erro temporário (simulado)' } }); }
+        return responder(200, p);
+      }
       if (a === 'cancellationReasons') return responder(200, [{ cancelCodeId: '501', description: 'Problemas de sistema' }, { cancelCodeId: '503', description: 'Item indisponível' }, { cancelCodeId: '506', description: 'Loja fechada' }]);
       acoes.push({ acao: a, pedido: p.id, displayId: p.displayId, corpo: b, em: new Date().toISOString() });
       if (a === 'confirm') evento('CFM', p);

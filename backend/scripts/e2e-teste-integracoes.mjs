@@ -28,6 +28,11 @@ const contarProd = async () => (await prod.query(
   `SELECT (SELECT count(*) FROM integracoes_delivery WHERE tenant_id = $1)::int AS integ, (SELECT count(*) FROM whatsapp_contas WHERE tenant_id = $1)::int AS wa,
           (SELECT count(*) FROM orders WHERE tenant_id = $1)::int AS pedidos, (SELECT count(*) FROM entregas_ifood WHERE tenant_id = $1)::int AS entregas`, [empresa])).rows[0];
 const prodAntes = await contarProd();
+// Independente de execucoes anteriores: sem conexoes de iFood de teste sobrando no banco de teste (o simulador reinicia vazio).
+await teste.query(`DELETE FROM ifood_cardapio WHERE integracao_id IN (SELECT id FROM integracoes_delivery WHERE tenant_id = $1)`, [empresa]).catch(() => {});
+await teste.query(`DELETE FROM ifood_categorias WHERE integracao_id IN (SELECT id FROM integracoes_delivery WHERE tenant_id = $1)`, [empresa]).catch(() => {});
+await teste.query(`DELETE FROM ifood_disponibilidade WHERE integracao_id IN (SELECT id FROM integracoes_delivery WHERE tenant_id = $1)`, [empresa]).catch(() => {});
+await teste.query(`UPDATE integracoes_delivery SET status = 'desconectado' WHERE tenant_id = $1 AND plataforma = 'ifood'`, [empresa]).catch(() => {});
 
 console.log('\n# 1. Entrar no modo teste');
 let mt = await api('POST', '/auth/modo-teste', { ativo: true }, A);
@@ -110,6 +115,8 @@ const prodDepois = await contarProd();
 check('produção: nenhuma conexão, WhatsApp, pedido ou entrega a mais', JSON.stringify(prodDepois) === JSON.stringify(prodAntes), [prodAntes, prodDepois]);
 check('produção: integrações continuam fechadas para quem não está no teste', (await api('GET', '/integracoes', null, A)).j.integracoes.every((i) => !/^teste-/.test(i.merchant_id || '')));
 await api('POST', '/auth/modo-teste', { ativo: false }, T);
+// devolve o ajuste de modulos da empresa do seed (as outras suites partem dele)
+await prod.query(`UPDATE tenants SET recursos = COALESCE(recursos, '{}'::jsonb) - 'delivery_apps' WHERE id = $1`, [empresa]);
 
 console.log(`\n${pass} ok, ${fail} falha(s)`);
 await prod.end(); await teste.end();

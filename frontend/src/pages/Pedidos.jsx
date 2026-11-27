@@ -65,6 +65,8 @@ export default function Pedidos() {
   const usaIfood = temModulo(user, 'delivery_apps');
   const usaLoja = temModulo(user, 'loja_virtual');
   const [pendencias, setPendencias] = useState([]);
+  const [vincularId, setVincularId] = useState(null);
+  const vinculoAberto = useCallback(() => setVincularId(null), []);
 
   // Lojas que usam pedidos e que o usuario pode ver.
   useEffect(() => {
@@ -130,6 +132,9 @@ export default function Pedidos() {
   useEffect(() => {
     const id = location.state && location.state.abrir;
     if (id) { abrirDetalhe(id); navigate('/pedidos', { replace: true, state: null }); }
+    // aviso de pedido com item sem vinculo: vai para a loja dele e abre o vinculo
+    const v = location.state && location.state.vincular;
+    if (v) { if (v.location_id) setLojaId(v.location_id); setVincularId(v.id); navigate('/pedidos', { replace: true, state: null }); }
   }, [location.state, navigate, abrirDetalhe]);
 
   async function executar(promessa, mensagem) {
@@ -235,7 +240,7 @@ export default function Pedidos() {
         <div className="ped-kpi"><small>Finalizados hoje</small><b>{conta('finalizado')}</b>{atrasados > 0 && <span className="ped-pill warn" style={{ marginLeft: 6 }}>{atrasados} atrasado{atrasados > 1 ? 's' : ''}</span>}</div>
       </div>
 
-      {usaIfood && <PendenciasIfood pendencias={pendencias} onMudou={carregar} />}
+      {usaIfood && <PendenciasIfood pendencias={pendencias} onMudou={carregar} abrirId={vincularId} onAbriu={vinculoAberto} />}
 
       <div className="ped-bar">
         {[...ORIGENS_FILTRO, ...(usaIfood ? ORIGENS_IFOOD : []), ...(usaLoja ? ORIGEM_LOJA : [])].map(([id, nome]) => (

@@ -124,8 +124,14 @@ export function CancelarIfoodModal({ pedido, onClose, onConfirmar }) {
 }
 
 // Pedidos das plataformas com item que o sistema nao reconheceu: aviso no topo + tela de vinculo.
-export function PendenciasIfood({ pendencias, onMudou }) {
+export function PendenciasIfood({ pendencias, onMudou, abrirId, onAbriu }) {
   const [aberto, setAberto] = useState(null);
+  // Vindo do aviso de pedido ("Vincular agora"): abre direto o vinculo deste pedido.
+  useEffect(() => {
+    if (!abrirId || !pendencias) return;
+    const p = pendencias.find((x) => x.id === abrirId);
+    if (p) { setAberto(p); if (onAbriu) onAbriu(); }
+  }, [abrirId, pendencias, onAbriu]);
   if (!pendencias || pendencias.length === 0) return null;
   return (
     <>

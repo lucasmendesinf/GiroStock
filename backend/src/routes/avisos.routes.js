@@ -28,12 +28,40 @@ router.get('/avisos/pedidos', async (req, res) => {
   const { rows } = await pool.query(
     `SELECT o.id, o.numero, o.origem, o.codigo_externo, o.cliente_nome, o.tipo, o.criado_em, l.nome AS location_nome,
             (o.lv_fluxo IS NOT DISTINCT FROM 'ecommerce') AS do_site,
+            EXISTS (SELECT 1 FROM pedidos_externos pe WHERE pe.order_id = o.id AND pe.confirmado) AS aceito,
             COALESCE(SUM(oi.subtotal), 0) + o.taxa_entrega - o.desconto AS total, COALESCE(SUM(oi.quantidade), 0) AS itens
      FROM orders o JOIN locations l ON l.id = o.location_id LEFT JOIN order_items oi ON oi.order_id = o.id
      WHERE ${where} GROUP BY o.id, l.nome ORDER BY o.criado_em LIMIT 30`,
     params
   );
-  res.json({ pedidos: rows.map((r) => ({ ...r, total: Number(r.total), itens: Number(r.itens) })) });
+  const lista = rows.map((r) => ({ ...r, total: Number(r.total), itens: Number(r.itens) }));
+  // iFood/99Food com item sem vinculo (ou erro ao importar): ainda NAO virou pedido e a plataforma cancela se ninguem aceitar.
+  // Entra no aviso (com som) como pendencia, para vincular na hora.
+  if (verPedidos) {
+    const pp = [req.user.tenantId];
+    let filtro = '';
+    if (locais) { pp.push(locais); filtro = ` AND pe.location_id = ANY($2::uuid[])`; }
+    const pend = await pool.query(
+      `SELECT pe.id, pe.location_id, pe.plataforma, pe.codigo_externo, pe.situacao, pe.payload, pe.criado_em, l.nome AS location_nome
+       FROM pedidos_externos pe JOIN locations l ON l.id = pe.location_id
+       WHERE pe.tenant_id = $1 AND pe.situacao IN ('aguardando_vinculo', 'erro') AND COALESCE(pe.status_externo, '') <> 'CANCELLED'
+         AND pe.criado_em > now() - interval '12 hours'${filtro}
+       ORDER BY pe.criado_em LIMIT 30`, pp
+    );
+    const comum = require('../integracoes/comum');
+    for (const r of pend.rows) {
+      let dados = { itens: [], cliente_nome: '', tipo: '' };
+      try { dados = comum.plataforma(r.plataforma).mapear(r.payload); } catch { /* payload estranho: aviso sem detalhes */ }
+      lista.push({
+        id: `pend-${r.id}`, pendencia_id: r.id, location_id: r.location_id, pendencia: r.situacao === 'erro' ? 'erro' : 'vinculo', origem: r.plataforma, numero: null,
+        codigo_externo: r.codigo_externo, cliente_nome: dados.cliente_nome || '', tipo: dados.tipo || '', criado_em: r.criado_em, location_nome: r.location_nome,
+        do_site: false, aceito: false, total: Number(dados.itens.reduce((t, i) => t + i.preco_unitario * i.quantidade, 0).toFixed(2)),
+        itens: dados.itens.reduce((t, i) => t + Number(i.quantidade), 0),
+      });
+    }
+    lista.sort((a, b) => new Date(a.criado_em) - new Date(b.criado_em));
+  }
+  res.json({ pedidos: lista });
 });
 
 module.exports = router;

@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import { requestFullscreen, isFullscreen as checkIsFullscreen } from '../utils/fullscreen';
 import { brl, qtd, parseNumero, dataHora, UNIDADES_INTEIRAS, FORMA_PAGAMENTO } from '../utils/format';
 import { calcularPreco } from '../utils/faixas.js';
+import { centParaTexto, excessoCent, faltaCent, pagamentosParaApi, paraCentavos, podeAdicionar, podeConfirmarMisto, totalPagoCent, trocoCent } from '../utils/pagamentoMisto.js';
 import { useToast, useConfirm } from '../context/UiContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useNavigate, useLocation } from 'react-router-dom';
@@ -536,6 +537,13 @@ export default function PDV() {
   const [formaPagamento, setFormaPagamento] = useState(null);
   const [valorRecebido, setValorRecebido] = useState('');
   const [descontoTexto, setDescontoTexto] = useState('');
+  // Pagamento misto (dividir a venda em mais de uma forma): lancamentos em centavos; valorForma null = "o que falta"
+  const [misto, setMisto] = useState(false);
+  const [pags, setPags] = useState([]);
+  const [valorForma, setValorForma] = useState(null);
+  const [recebidoForma, setRecebidoForma] = useState('');
+  const [erroPag, setErroPag] = useState('');
+  const [pagsVenda, setPagsVenda] = useState(null); // lancamentos da ultima venda mista (tela de venda concluida)
   const [descontoTipo, setDescontoTipo] = useState('valor'); // valor | percentual
   const [enviando, setEnviando] = useState(false);
   const recebidoRef = useRef(null);
@@ -578,14 +586,22 @@ export default function PDV() {
   const troco = formaPagamento === 'dinheiro' && Number.isFinite(recebido) ? recebido - total : null;
   const cpfDigitos = cpfNota.replace(/\D/g, '');
   const cpfInvalido = cpfDigitos.length > 0 && cpfDigitos.length !== 11;
-  const podeConfirmar = !!formaPagamento && !descontoInvalido && !enviando && !cpfInvalido
-    && (formaPagamento !== 'dinheiro' || (Number.isFinite(recebido) && recebido >= total));
+  const totalCent = paraCentavos(total);
+  const faltaC = faltaCent(totalCent, pags);
+  const excessoC = excessoCent(totalCent, pags);
+  const trocoC = trocoCent(pags);
+  const valorFormaTexto = valorForma === null ? centParaTexto(faltaC) : valorForma;
+  const podeConfirmar = misto
+    ? podeConfirmarMisto({ totalCent, pags }) && !descontoInvalido && !enviando && !cpfInvalido
+    : !!formaPagamento && !descontoInvalido && !enviando && !cpfInvalido
+      && (formaPagamento !== 'dinheiro' || (Number.isFinite(recebido) && recebido >= total));
 
   function abrirPagamento() {
     if (cart.length === 0) return;
     if (modoPedido) { gerarPedidoRapido(); return; }
     setFormaPagamento(null);
     setValorRecebido('');
+    setMisto(false); setPags([]); setValorForma(null); setRecebidoForma(''); setErroPag('');
     setDescontoTexto('');
     setDescontoTipo('valor');
     setCpfNota('');
@@ -601,6 +617,32 @@ export default function PDV() {
     if (f === 'dinheiro' && !toque) setTimeout(() => recebidoRef.current?.focus(), 0);
   }
 
+  // ---------- pagamento misto ----------
+  function adicionarPagamento(forma = formaPagamento, valorTxt = valorFormaTexto, recebidoTxt = recebidoForma) {
+    const r = podeAdicionar({ forma, valorCent: paraCentavos(valorTxt), recebidoCent: paraCentavos(recebidoTxt), totalCent, pags });
+    if (!r.ok) { setErroPag(r.erro); return false; }
+    setPags([...pags, r.pagamento]); setErroPag(''); setValorForma(null); setRecebidoForma('');
+    return true;
+  }
+  // "Restante em": fecha a venda com um clique; no dinheiro pede o valor recebido (para o troco) em vez de lancar direto.
+  function restanteEm(forma) {
+    if (forma === 'dinheiro') {
+      setFormaPagamento('dinheiro'); setValorForma(null); setErroPag('');
+      if (!toque) setTimeout(() => recebidoRef.current?.focus(), 0);
+      return;
+    }
+    adicionarPagamento(forma, centParaTexto(faltaC), '');
+  }
+  function removerPagamento(i) { setPags(pags.filter((_, k) => k !== i)); setErroPag(''); setValorForma(null); }
+  async function alternarMisto() {
+    if (misto) {
+      if (pags.length > 0 && !(await confirmar({ titulo: 'Voltar para uma forma só?', mensagem: 'Os pagamentos já lançados serão descartados.', confirmar: 'Descartar' }))) return;
+      setMisto(false); setPags([]); setValorForma(null); setRecebidoForma(''); setErroPag('');
+    } else {
+      setMisto(true); setPags([]); setValorRecebido(''); setValorForma(null); setRecebidoForma(''); setErroPag('');
+    }
+  }
+
   async function finalizarVenda() {
     if (!podeConfirmar) return;
     setEnviando(true);
@@ -608,14 +650,18 @@ export default function PDV() {
       const payload = {
         terminal_id: terminalId,
         itens: cart.map((i) => ({ product_id: i.id, quantidade: i.quantidade, faixa_id: faixaParaEnviar(i), observacao: i.tem_ficha_tecnica ? (i.observacao || '').trim() : undefined, complementos: (i.complementos || []).map((c) => ({ id: c.id, quantidade: c.quantidade })) })),
-        forma_pagamento: formaPagamento,
         desconto,
       };
-      if (formaPagamento === 'dinheiro') payload.valor_recebido = recebido;
+      if (misto) payload.pagamentos = pagamentosParaApi(pags);
+      else {
+        payload.forma_pagamento = formaPagamento;
+        if (formaPagamento === 'dinheiro') payload.valor_recebido = recebido;
+      }
       const venda = await api.post('/sales', payload);
       const fiscal = modoFiscal !== 'desligado' && emitirFiscal;
       const cpf = cpfNota.replace(/\D/g, '');
       setSucesso(venda);
+      setPagsVenda(misto ? pags : null);
       setSucessoCompleta(null);
       setNotaSucesso(null);
       setUltimaVendaId(venda.id);
@@ -715,8 +761,12 @@ export default function PDV() {
         const alvo = e.target.tagName;
         // Numeros escolhem a forma, exceto quando se digita num campo da janela de pagamento.
         const digitandoNoModal = alvo === 'INPUT' && e.target.closest && e.target.closest('.modal');
+        const digitando = ['INPUT', 'TEXTAREA', 'SELECT'].includes(alvo);
+        if (e.key.toLowerCase() === 'm' && !digitando && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); alternarMisto(); return; }
         if (['1', '2', '3', '4'].includes(e.key) && !digitandoNoModal) { e.preventDefault(); escolherForma(FORMAS[Number(e.key) - 1]); return; }
-        if (e.key === 'F2' || (e.key === 'Enter' && alvo !== 'BUTTON')) { e.preventDefault(); finalizarVenda(); }
+        if (e.key === 'F2') { e.preventDefault(); finalizarVenda(); return; }
+        // Enter: no misto adiciona o pagamento enquanto falta pagar e confirma quando fechou
+        if (e.key === 'Enter' && alvo !== 'BUTTON') { e.preventDefault(); if (misto && faltaC > 0) adicionarPagamento(); else finalizarVenda(); }
         return;
       }
       if (algumModal) return;
@@ -1064,6 +1114,10 @@ export default function PDV() {
 
       {pagamentoAberto && (
         <Modal titulo="Pagamento" subtitulo={`${cart.length} ${cart.length === 1 ? 'item' : 'itens'} · subtotal ${brl(subtotal)}`} onClose={() => setPagamentoAberto(false)}>
+          <div className="pdv-misto-linha">
+            <button type="button" role="switch" aria-checked={misto} aria-label="Dividir o pagamento em mais de uma forma" className={`pdv-switch ${misto ? 'on' : ''}`} onClick={alternarMisto} />
+            <span onClick={alternarMisto}>Dividir o pagamento em mais de uma forma <span className="tag-novo">NOVO</span> <kbd>M</kbd></span>
+          </div>
           <div className="formas-pagamento">
             {FORMAS.map((f, idx) => (
               <button key={f} type="button" className={formaPagamento === f ? 'ativo' : ''} onClick={() => escolherForma(f)}>
@@ -1082,7 +1136,7 @@ export default function PDV() {
                 </select>
               </div>
             </Field>}
-            {formaPagamento === 'dinheiro' && (
+            {!misto && formaPagamento === 'dinheiro' && (
               <Field label="Valor recebido">
                 <input ref={recebidoRef} inputMode="decimal" placeholder="0,00" value={valorRecebido} onChange={(e) => setValorRecebido(e.target.value)} />
               </Field>
@@ -1090,12 +1144,63 @@ export default function PDV() {
           </div>
           {descontoInvalido && <p className="error">O desconto não pode ser igual ou maior que o subtotal.</p>}
 
-          {formaPagamento === 'dinheiro' && (
+          {!misto && formaPagamento === 'dinheiro' && (
             <div className="trocos-rapidos">
               <button type="button" onClick={() => setValorRecebido(String(total).replace('.', ','))}>Valor exato</button>
               {TROCOS_RAPIDOS.filter((v) => v > total).slice(0, 4).map((v) => (
                 <button type="button" key={v} onClick={() => setValorRecebido(String(v))}>{brl(v)}</button>
               ))}
+            </div>
+          )}
+
+          {misto && (
+            <div className="pdv-misto">
+              {pags.length > 0 && (
+                <ul className="pdv-misto-lista" aria-label="Pagamentos lançados">
+                  {pags.map((p, i) => (
+                    <li key={i}>
+                      <span>{FORMA_PAGAMENTO[p.forma]}{p.forma === 'dinheiro' && p.recebidoCent > p.valorCent ? <small> recebido {brl(p.recebidoCent / 100)} · troco {brl((p.recebidoCent - p.valorCent) / 100)}</small> : null}</span>
+                      <strong>{brl(p.valorCent / 100)}</strong>
+                      <button type="button" className="btn-link perigo" aria-label={`Remover ${FORMA_PAGAMENTO[p.forma]} ${brl(p.valorCent / 100)}`} onClick={() => removerPagamento(i)}>×</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {faltaC > 0 && (
+                <>
+                  <div className="form-grid">
+                    <Field label="Valor nesta forma">
+                      <input inputMode="decimal" value={valorFormaTexto} onChange={(e) => { setValorForma(e.target.value); setErroPag(''); }} aria-label="Valor nesta forma" />
+                    </Field>
+                    {formaPagamento === 'dinheiro' && (
+                      <Field label="Valor recebido (para o troco)">
+                        <input ref={recebidoRef} inputMode="decimal" placeholder="0,00" value={recebidoForma} onChange={(e) => { setRecebidoForma(e.target.value); setErroPag(''); }} />
+                      </Field>
+                    )}
+                  </div>
+                  {pags.length === 0 ? (
+                    <div className="trocos-rapidos">
+                      <button type="button" onClick={() => { setValorForma(centParaTexto(totalCent)); setErroPag(''); }}>Valor total</button>
+                      <button type="button" onClick={() => { setValorForma(centParaTexto(Math.floor(totalCent / 2))); setErroPag(''); }}>Metade</button>
+                    </div>
+                  ) : (
+                    <div className="trocos-rapidos" role="group" aria-label="Restante em">
+                      <span className="muted">Restante em:</span>
+                      {FORMAS.map((f) => <button type="button" key={f} onClick={() => restanteEm(f)}>{FORMA_PAGAMENTO[f]}</button>)}
+                    </div>
+                  )}
+                  {formaPagamento === 'dinheiro' && (
+                    <div className="trocos-rapidos">
+                      {TROCOS_RAPIDOS.filter((v) => v * 100 > paraCentavos(valorFormaTexto)).slice(0, 4).map((v) => (
+                        <button type="button" key={v} onClick={() => { setRecebidoForma(String(v)); setErroPag(''); }}>{brl(v)}</button>
+                      ))}
+                    </div>
+                  )}
+                  <button type="button" className="pdv-misto-add" onClick={() => adicionarPagamento()}>Adicionar pagamento <kbd>Enter</kbd></button>
+                </>
+              )}
+              {erroPag && <p className="error" role="alert">{erroPag}</p>}
+              {excessoC > 0 && <p className="error" role="alert">Os pagamentos lançados passam do total em {brl(excessoC / 100)} (o desconto mudou). Remova ou ajuste um lançamento.</p>}
             </div>
           )}
 
@@ -1118,10 +1223,19 @@ export default function PDV() {
             </div>
           )}
 
-          <div className="pagamento-resumo">
+          <div className="pagamento-resumo" aria-live="polite">
             {desconto > 0 && <div><span>Desconto</span><span>− {brl(desconto)}</span></div>}
             <div className="pagamento-total"><span>Total a pagar</span><strong>{brl(total)}</strong></div>
-            {troco !== null && (
+            {misto && (
+              <>
+                <div><span>Já pago ({pags.length} {pags.length === 1 ? 'forma' : 'formas'})</span><span>{brl(totalPagoCent(pags) / 100)}</span></div>
+                {faltaC > 0 ? <div className="falta"><span>Falta pagar</span><strong>{brl(faltaC / 100)}</strong></div>
+                  : excessoC > 0 ? <div className="falta"><span>Passou do total</span><strong>{brl(excessoC / 100)}</strong></div>
+                    : <div className="troco"><span>✔ Total fechado</span></div>}
+                {trocoC > 0 && <div className="troco"><span>Troco a devolver</span><strong>{brl(trocoC / 100)}</strong></div>}
+              </>
+            )}
+            {!misto && troco !== null && (
               <div className={troco < 0 ? 'falta' : 'troco'}>
                 <span>{troco < 0 ? 'Falta' : 'Troco'}</span><strong>{brl(Math.abs(troco))}</strong>
               </div>
@@ -1141,7 +1255,11 @@ export default function PDV() {
             <div className="pedido-destaque"><span>PEDIDO</span><strong>Nº {sucesso.numero_pedido}</strong></div>
           )}
           <div className="pagamento-resumo">
-            <div><span>Forma</span><span>{FORMA_PAGAMENTO[sucesso.forma_pagamento]}</span></div>
+            {sucesso.pagamentos && sucesso.pagamentos.length > 1
+              ? sucesso.pagamentos.map((p, i) => (
+                <div key={i}><span>{FORMA_PAGAMENTO[p.forma]}{pagsVenda && pagsVenda[i] && pagsVenda[i].forma === 'dinheiro' && pagsVenda[i].recebidoCent > pagsVenda[i].valorCent ? ` (recebido ${brl(pagsVenda[i].recebidoCent / 100)})` : ''}</span><span>{brl(p.valor)}</span></div>
+              ))
+              : <div><span>Forma</span><span>{FORMA_PAGAMENTO[sucesso.forma_pagamento]}</span></div>}
             {Number(sucesso.desconto) > 0 && <div><span>Desconto</span><span>− {brl(sucesso.desconto)}</span></div>}
             <div className="pagamento-total"><span>Total</span><strong>{brl(sucesso.total)}</strong></div>
             {sucesso.troco !== null && <div className="troco destaque"><span>Troco</span><strong>{brl(sucesso.troco)}</strong></div>}

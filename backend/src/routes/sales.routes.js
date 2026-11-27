@@ -14,6 +14,34 @@ const fiscal = require('../services/fiscal');
 
 const router = express.Router();
 const FORMAS_PAGAMENTO = ['pix', 'cartao_credito', 'cartao_debito', 'dinheiro'];
+const MAX_FORMAS_PDV = 6;
+
+// Pagamento misto do PDV. O front e cliente nao confiavel: so passam forma, valor e valor_recebido (dinheiro). Tudo o que e do fluxo do garcom
+// (entra_no_caixa, comanda_pagamento_id, recebido_por) e descartado: no PDV todo dinheiro entra no caixa e quem recebeu e o operador.
+function pagamentosDoPdv(body, user) {
+  const lista = body.pagamentos;
+  if (!Array.isArray(lista) || lista.length < 1) throw new HttpError(400, 'informe ao menos uma forma de pagamento');
+  if (lista.length > MAX_FORMAS_PDV) throw new HttpError(400, `no máximo ${MAX_FORMAS_PDV} formas de pagamento por venda`);
+  const temPar = (body.forma_pagamento !== undefined && body.forma_pagamento !== null && body.forma_pagamento !== '') || (body.valor_recebido !== undefined && body.valor_recebido !== null && body.valor_recebido !== '');
+  if (temPar) throw new HttpError(400, 'envie "pagamentos" OU forma_pagamento/valor_recebido, não os dois');
+  const dinheiroEm2Casas = (v) => Number.isFinite(v) && Math.round(v * 100) / 100 === v;
+  return lista.map((p, i) => {
+    const n = i + 1;
+    if (!p || typeof p !== 'object') throw new HttpError(400, `pagamento ${n} inválido`);
+    if (!FORMAS_PAGAMENTO.includes(p.forma)) throw new HttpError(400, `pagamento ${n}: forma inválida (use Pix, cartão de crédito, cartão de débito ou dinheiro)`);
+    const valor = Number(p.valor);
+    if (!(valor > 0)) throw new HttpError(400, `pagamento ${n}: o valor deve ser maior que zero`);
+    if (!dinheiroEm2Casas(valor)) throw new HttpError(400, `pagamento ${n}: o valor deve ter no máximo 2 casas decimais`);
+    let recebido = null;
+    if (p.forma === 'dinheiro') {
+      const informado = p.valor_recebido !== undefined && p.valor_recebido !== null && p.valor_recebido !== '';
+      recebido = informado ? Number(p.valor_recebido) : valor;
+      if (!dinheiroEm2Casas(recebido)) throw new HttpError(400, `pagamento ${n}: o valor recebido deve ter no máximo 2 casas decimais`);
+      if (Math.round(recebido * 100) < Math.round(valor * 100)) throw new HttpError(400, `pagamento ${n}: o valor recebido em dinheiro deve ser maior ou igual ao valor desta forma`);
+    }
+    return { forma: p.forma, valor, valor_recebido: recebido, entra_no_caixa: true, recebido_por: user.id };
+  });
+}
 
 
 router.post('/sales', requireArea('Vendas'), async (req, res) => {
@@ -26,9 +54,10 @@ router.post('/sales', requireArea('Vendas'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const misto = body.pagamentos !== undefined && body.pagamentos !== null;
     const venda = await registrarVenda(client, req.user, {
-      terminal_id: body.terminal_id, itens: body.itens, forma_pagamento: body.forma_pagamento,
-      valor_recebido: body.valor_recebido, desconto: descontoInformado,
+      terminal_id: body.terminal_id, itens: body.itens, desconto: descontoInformado,
+      ...(misto ? { pagamentos: pagamentosDoPdv(body, req.user) } : { forma_pagamento: body.forma_pagamento, valor_recebido: body.valor_recebido }),
     });
     await client.query('COMMIT');
     res.status(201).json(venda);

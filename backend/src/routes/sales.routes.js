@@ -4,6 +4,7 @@ const { requireArea } = require('../middleware/permissions');
 const { logAudit } = require('../utils/audit');
 const { getOwned, isUuid } = require('../utils/tenant');
 const { assertLocationAccess, filtroLocais, canCancelSales } = require('../utils/access');
+const autorizacaoCancelamento = require('../services/autorizacaoCancelamento');
 const { isQuantidadeValidaParaUnidade } = require('../utils/validators');
 const { HttpError } = require('../utils/http');
 const lotes = require('../services/lotes');
@@ -73,11 +74,22 @@ router.post('/sales', requireArea('Vendas'), async (req, res) => {
 // Cancela uma venda devolvendo o estoque (produtos e insumos) ao local da venda.
 // So enquanto o caixa da venda estiver aberto, para nao alterar um fechamento ja conferido.
 router.post('/sales/:id/cancel', requireArea('Vendas'), async (req, res) => {
-  if (!canCancelSales(req.user)) {
-    throw new HttpError(403, 'somente Administrador ou Gerente podem cancelar vendas');
-  }
   const motivo = String((req.body && req.body.motivo) || '').trim();
   if (motivo.length < 3) throw new HttpError(400, 'motivo do cancelamento é obrigatório (mínimo 3 caracteres)');
+  // Sem a permissao "Cancelar vendas": um administrador/gerente da empresa (ou o Master) autoriza com a propria senha.
+  let autorizador = null;
+  if (!canCancelSales(req.user)) {
+    const autorizacao = req.body && req.body.autorizacao;
+    if (!autorizacao) {
+      throw new HttpError(403, 'seu usuário não tem permissão para cancelar vendas: peça a autorização de um administrador ou gerente', { precisa_autorizacao: true });
+    }
+    const loc = (await pool.query(`SELECT location_id FROM sales WHERE id = $1 AND tenant_id = $2`, [isUuid(req.params.id) ? req.params.id : null, req.user.tenantId])).rows[0];
+    if (!loc) throw new HttpError(404, 'venda não encontrada');
+    autorizador = await autorizacaoCancelamento.verificar(pool, {
+      tenantId: req.user.tenantId, solicitanteId: req.user.id, locationId: loc.location_id, autorizacao,
+      reautenticarTotp: require('./auth.routes').reautenticarTotp,
+    });
+  }
 
   const client = await pool.connect();
   try {
@@ -165,10 +177,10 @@ router.post('/sales/:id/cancel', requireArea('Vendas'), async (req, res) => {
     }
 
     const { rows } = await client.query(
-      `UPDATE sales SET status = 'cancelada', cancelado_em = now(), cancelado_por = $1, motivo_cancelamento = $2
+      `UPDATE sales SET status = 'cancelada', cancelado_em = now(), cancelado_por = $1, motivo_cancelamento = $2, cancelamento_autorizado_por = $5
        WHERE id = $3 AND tenant_id = $4
        RETURNING id, status, cancelado_em, motivo_cancelamento, total`,
-      [req.user.id, motivo, sale.id, req.user.tenantId]
+      [req.user.id, motivo, sale.id, req.user.tenantId, autorizador ? autorizador.id : null]
     );
 
     // Venda de comanda com recebimentos do garcom: estorna os recebimentos (e a prestacao ja feita, por sangria no caixa da venda).
@@ -183,6 +195,7 @@ router.post('/sales/:id/cancel', requireArea('Vendas'), async (req, res) => {
       detalhes: {
         motivo,
         total: Number(sale.total),
+        ...(autorizador ? { autorizado_por: autorizador.nome, autorizado_por_id: autorizador.id, autorizado_pelo_master: autorizador.master } : {}),
         estorno_produtos: saidas.rows.length,
         estorno_insumos: consumos.rows.length,
         ...(nota && nota.cancelada ? { nfce_cancelada: nota.cancelada.numero } : {}),
@@ -211,6 +224,10 @@ function filtrosVendas(req) {
     params.push(locais);
     where += ` AND s.location_id = ANY($${params.length}::uuid[])`;
   }
+  if (req.query.cash_session_id) {
+    params.push(req.query.cash_session_id);
+    where += ` AND s.cash_session_id = $${params.length}`;
+  }
   if (operador_id) {
     params.push(operador_id);
     where += ` AND s.operador_id = $${params.length}`;
@@ -231,7 +248,9 @@ router.get('/sales', requireArea('Vendas'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT s.id, s.numero, s.criado_em, u.nome AS operador_nome, COALESCE(t.nome, 'Loja virtual (site)') AS terminal_nome, l.nome AS location_nome,
             s.forma_pagamento, s.subtotal, s.desconto, s.total, s.status,
-            (SELECT COUNT(*)::int FROM v_sale_pagamentos vp WHERE vp.sale_id = s.id) AS qtd_formas
+            (SELECT COUNT(*)::int FROM v_sale_pagamentos vp WHERE vp.sale_id = s.id) AS qtd_formas,
+            (SELECT fp.nome FROM sale_payments sp JOIN formas_pagamento fp ON fp.id = sp.forma_id
+              WHERE sp.sale_id = s.id AND sp.forma = s.forma_pagamento ORDER BY sp.valor DESC LIMIT 1) AS forma_nome
      FROM sales s
      JOIN users u ON u.id = s.operador_id
      LEFT JOIN terminals t ON t.id = s.terminal_id
@@ -241,6 +260,12 @@ router.get('/sales', requireArea('Vendas'), async (req, res) => {
     params
   );
   res.json(rows);
+});
+
+// Quem pode autorizar o cancelamento desta venda (janela "Autorização para cancelar").
+router.get('/sales/:id/autorizadores', requireArea('Vendas'), async (req, res) => {
+  const v = await getOwned(pool, 'sales', req.params.id, req.user.tenantId, { columns: 'id, location_id' });
+  res.json(await autorizacaoCancelamento.autorizadores(pool, req.user.tenantId, v.location_id, req.user.id));
 });
 
 // Detalhe da venda com os itens (aberto para quem vende e para quem ve relatorios).
@@ -254,7 +279,7 @@ router.get('/sales/:id', async (req, res) => {
             tn.nome AS empresa_nome, l.usa_comanda, l.cupom_config,
             s.location_id, l.nome AS location_nome, COALESCE(t.nome, 'Loja virtual (site)') AS terminal_nome, u.nome AS operador_nome,
             s.cash_session_id, (s.cash_session_id IS NULL OR cs.fechado_em IS NULL) AS caixa_aberto,
-            s.cancelado_em, s.motivo_cancelamento, uc.nome AS cancelado_por_nome
+            s.cancelado_em, s.motivo_cancelamento, uc.nome AS cancelado_por_nome, ua.nome AS cancelamento_autorizado_por_nome
      FROM sales s
      JOIN locations l ON l.id = s.location_id
      LEFT JOIN terminals t ON t.id = s.terminal_id
@@ -262,6 +287,7 @@ router.get('/sales/:id', async (req, res) => {
      LEFT JOIN cash_sessions cs ON cs.id = s.cash_session_id
      JOIN tenants tn ON tn.id = s.tenant_id
      LEFT JOIN users uc ON uc.id = s.cancelado_por
+     LEFT JOIN users ua ON ua.id = s.cancelamento_autorizado_por
      WHERE s.id = $1 AND s.tenant_id = $2`,
     [req.params.id, req.user.tenantId]
   );
@@ -287,7 +313,9 @@ router.get('/sales/:id', async (req, res) => {
   )).rows.map((p) => ({ ...p, taxa: Number(p.taxa) }));
   const { cupom_config: cfgSalva, ...resto } = v;
   const notaFiscal = await fiscal.notaParaCupom(pool, req.user.tenantId, v.id).catch(() => null);
-  res.json({ ...resto, pagamentos, nota_fiscal: notaFiscal, cupom_config: configEfetiva(cfgSalva), pode_cancelar: v.status === 'concluida' && v.caixa_aberto && canCancelSales(req.user), itens: itens.rows });
+  res.json({ ...resto, pagamentos, nota_fiscal: notaFiscal, cupom_config: configEfetiva(cfgSalva), pode_cancelar: v.status === 'concluida' && v.caixa_aberto && canCancelSales(req.user),
+    // sem a permissao: pode pedir o cancelamento com a senha de quem autoriza (quem vende: area Vendas)
+    pode_pedir_cancelamento: v.status === 'concluida' && v.caixa_aberto && !canCancelSales(req.user) && !!req.user.areas.Vendas, itens: itens.rows });
 });
 
 module.exports = router;

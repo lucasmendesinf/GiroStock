@@ -97,7 +97,8 @@ check('forma nunca usada pode ser apagada', (await api('DELETE', `/formas-pagame
 await api('PATCH', `/formas-pagamento/${vr.j.id}`, { ativo: true }, A);
 
 console.log('\n# 5. Relatórios');
-const hoje = new Date().toISOString().slice(0, 10);
+// dia de hoje no fuso da loja (o relatorio filtra pela data de Sao Paulo)
+const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 const rel = (await api('GET', `/reports/sales-summary?data_inicio=${hoje}&data_fim=${hoje}&location_id=${L.Distribuidora}`, null, A)).j;
 const linhaVr = rel.quebra_por_forma_pagamento.find((r) => r.nome === 'VR Refeição');
 const linhaDeb = rel.quebra_por_forma_pagamento.find((r) => r.forma_pagamento === 'cartao_debito');

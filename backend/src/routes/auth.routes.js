@@ -149,6 +149,8 @@ function dadosDoUsuario(user) {
     usaPedidos: !!user.usa_pedidos,
     locationNome: [user.location_nome, ...(user.extras || []).map((e) => e.nome)].filter(Boolean).join(', ') || null,
     empresaNome: user.empresa_nome,
+    // empresa em que o usuario esta agindo (no suporte/teste do Master, a empresa atendida): separa os dados guardados no computador
+    empresaId: user.empresaId || user.tenant_id || null,
     doisFatores: { ativo: !!user.totp_ativo, exigido: master || !!user.totp_exigido, codigosRestantes: user.codigos_restantes || 0 },
     areas: user.areasEfetivas || areasEfetivas(user.perfil, user.permissoes),
     // Modulos contratados pela empresa (PDV, Lanchonete, Pedidos...): o front esconde o que nao faz parte do plano.
@@ -168,6 +170,7 @@ router.get('/me', authRequired, async (req, res) => {
     [req.user.id]
   );
   rows[0].extras = await lojasExtras(req.user.id);
+  rows[0].empresaId = req.user.tenantId;
   // Em modo teste, o menu (Pedidos etc.) reflete o banco de teste: `pool` acompanha o contexto da requisicao.
   rows[0].usa_pedidos = await usaPedidos(req.user.tenantId, req.user.locationIds, req.user.perfil);
   rows[0].modoTeste = req.user.modoTeste;

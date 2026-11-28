@@ -234,7 +234,9 @@ async function registrarVenda(client, user, dados) {
   const reservados = await reservadosDaLoja(client, user.tenantId, locationId, ignorarIds);
   const disponivel = await saldosDaLoja(client, user.tenantId, locationId, consumoTotal, reservados, true);
   const faltas = await faltasDoConsumo(client, user.tenantId, consumoTotal, disponivel, comp);
-  if (faltas.length > 0) {
+  // Venda feita SEM INTERNET (ja aconteceu): entra mesmo sem estoque no sistema; a baixa vai so ate zero e fica o aviso.
+  const offline = dados.offline || null;
+  if (faltas.length > 0 && !offline) {
     const f = faltas[0];
     throw new HttpError(400, f.tipo === 'produto'
       ? `estoque insuficiente de "${f.nome}" nesta loja (disponível: ${f.disponivel}, necessário: ${f.necessario})`
@@ -266,11 +268,14 @@ async function registrarVenda(client, user, dados) {
   }
   const sale = await client.query(
     `INSERT INTO sales (tenant_id, numero, location_id, terminal_id, cash_session_id, operador_id, forma_pagamento,
-                        valor_recebido, troco, subtotal, desconto, total, status, numero_pedido, taxa_entrega, comanda_id, taxa_servico)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'concluida', $13, $14, $15, $16)
+                        valor_recebido, troco, subtotal, desconto, total, status, numero_pedido, taxa_entrega, comanda_id, taxa_servico,
+                        criado_em, offline_id, offline_sincronizada_em)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'concluida', $13, $14, $15, $16,
+             COALESCE($17::timestamptz, now()), $18, CASE WHEN $17::timestamptz IS NULL THEN NULL ELSE now() END)
      RETURNING id, numero, subtotal, desconto, total, troco, forma_pagamento, criado_em`,
-    [user.tenantId, numero, locationId, semCaixa ? null : terminal_id, cashSessionId, user.id, formaPredominante,
-      valorRecebidoFinal, troco, subtotalVenda, desconto, total, numeroPedido, taxaEntrega, dados.comanda_id || null, taxaServico]
+    [user.tenantId, numero, locationId, semCaixa ? null : terminal_id, cashSessionId, offline && offline.operador_id ? offline.operador_id : user.id, formaPredominante,
+      valorRecebidoFinal, troco, subtotalVenda, desconto, total, numeroPedido, taxaEntrega, dados.comanda_id || null, taxaServico,
+      offline ? offline.criado_em : null, offline ? offline.id : (isUuid(dados.chave) ? dados.chave : null)]
   );
   const saleId = sale.rows[0].id;
   // Casa de shows: venda no setor de um evento aberto fica ligada ao evento (PDV, comanda de pista, pedido).
@@ -287,6 +292,7 @@ async function registrarVenda(client, user, dados) {
   }
 
   const peps = await lotes.usaPeps(client, user.tenantId);
+  const faltasOffline = []; // venda sem internet: o que foi vendido sem estoque no sistema
   for (let k = 0; k < linhasComPreco.length; k++) {
     const item = linhasComPreco[k];
     const consumo = consumoPorLinha[k];
@@ -301,7 +307,15 @@ async function registrarVenda(client, user, dados) {
         item.preco_tabela, item.faixa_rotulo]
     );
     // Produtos com estoque proprio (o vendido, os componentes do combo, os complementos que sao produto).
-    for (const [productId, q] of consumo.produtos) {
+    for (const [productId, qPedida] of consumo.produtos) {
+      let q = qPedida;
+      if (offline) {
+        // sem estoque no sistema: baixa so o que existe (o saldo nunca fica negativo) e anota a falta
+        const atual = Number((await client.query(`SELECT saldo FROM stock_balances WHERE product_id = $1 AND location_id = $2 AND tenant_id = $3 FOR UPDATE`, [productId, locationId, user.tenantId])).rows[0]?.saldo || 0);
+        q = Math.max(0, Math.min(qPedida, atual));
+        if (qPedida - q > 0.0005) faltasOffline.push({ tipo: 'produto', id: productId, quantidade: Number((qPedida - q).toFixed(3)) });
+        if (q <= 0.0005) continue;
+      }
       await client.query(
         `UPDATE stock_balances SET saldo = saldo - $1 WHERE product_id = $2 AND location_id = $3 AND tenant_id = $4`,
         [q, productId, locationId, user.tenantId]
@@ -322,7 +336,14 @@ async function registrarVenda(client, user, dados) {
       await client.query(`UPDATE sale_items SET custo_unitario = custo_unitario + $1 WHERE id = $2`, [Number((ajustePeps / item.quantidade).toFixed(4)), saleItem.rows[0].id]);
     }
     // Insumos (ficha tecnica do lanche, dos componentes do combo e dos adicionais), ligados ao item da venda.
-    for (const [ingredientId, consumido] of consumo.insumos) {
+    for (const [ingredientId, consumidoPedido] of consumo.insumos) {
+      let consumido = consumidoPedido;
+      if (offline) {
+        const atual = Number((await client.query(`SELECT saldo FROM ingredient_balances WHERE ingredient_id = $1 AND location_id = $2 AND tenant_id = $3 FOR UPDATE`, [ingredientId, locationId, user.tenantId])).rows[0]?.saldo || 0);
+        consumido = Math.max(0, Math.min(consumidoPedido, atual));
+        if (consumidoPedido - consumido > 0.0005) faltasOffline.push({ tipo: 'insumo', id: ingredientId, quantidade: Number((consumidoPedido - consumido).toFixed(3)) });
+        if (consumido <= 0.0005) continue;
+      }
       await client.query(
         `UPDATE ingredient_balances SET saldo = saldo - $1 WHERE ingredient_id = $2 AND location_id = $3 AND tenant_id = $4`,
         [consumido, ingredientId, locationId, user.tenantId]
@@ -335,13 +356,26 @@ async function registrarVenda(client, user, dados) {
     }
   }
 
+  // Venda sem internet que vendeu sem estoque no sistema: guarda o aviso (nomes e quantidades somadas) para conferir.
+  let avisoFaltas = null;
+  if (faltasOffline.length) {
+    const soma = new Map();
+    for (const f of faltasOffline) { const k = `${f.tipo}:${f.id}`; soma.set(k, { ...f, quantidade: Number(((soma.get(k)?.quantidade || 0) + f.quantidade).toFixed(3)) }); }
+    const lista = [...soma.values()];
+    const nomesP = new Map((await client.query(`SELECT id, nome, unidade FROM products WHERE id = ANY($1::uuid[])`, [lista.filter((f) => f.tipo === 'produto').map((f) => f.id)])).rows.map((r) => [r.id, r]));
+    const nomesI = new Map((await client.query(`SELECT id, nome, unidade FROM ingredients WHERE id = ANY($1::uuid[])`, [lista.filter((f) => f.tipo === 'insumo').map((f) => f.id)])).rows.map((r) => [r.id, r]));
+    avisoFaltas = lista.map((f) => { const n = (f.tipo === 'produto' ? nomesP : nomesI).get(f.id) || {}; return { tipo: f.tipo, id: f.id, nome: n.nome || '?', unidade: n.unidade || '', quantidade: f.quantidade }; });
+    await client.query(`UPDATE sales SET offline_faltas = $2 WHERE id = $1`, [saleId, JSON.stringify(avisoFaltas)]);
+  }
+
   await logAudit(client, {
     tenantId: user.tenantId,
     usuarioId: user.id,
     acao: 'venda',
     recurso: 'sales',
     recursoId: saleId,
-    detalhes: { numero, numero_pedido: numeroPedido, subtotal: subtotalVenda, desconto, total, forma_pagamento: formaPredominante, ...(usaPagamentos ? { pagamentos: pagamentosFinal.map((p) => ({ forma: p.forma, valor: p.valor })) } : {}), ...(taxaServico > 0 ? { taxa_servico: taxaServico } : {}) },
+    detalhes: { numero, numero_pedido: numeroPedido, subtotal: subtotalVenda, desconto, total, forma_pagamento: formaPredominante,
+      ...(offline ? { sem_internet: true, feita_em: offline.criado_em, ...(avisoFaltas ? { vendida_sem_estoque: avisoFaltas.map((f) => `${f.quantidade} ${f.unidade} ${f.nome}`) } : {}) } : {}), ...(usaPagamentos ? { pagamentos: pagamentosFinal.map((p) => ({ forma: p.forma, valor: p.valor })) } : {}), ...(taxaServico > 0 ? { taxa_servico: taxaServico } : {}) },
   });
 
   return {
@@ -357,6 +391,7 @@ async function registrarVenda(client, user, dados) {
     forma_pagamento: formaPredominante,
     pagamentos: pagamentosFinal.map((p) => ({ forma: p.forma, valor: p.valor, entra_no_caixa: p.entra_no_caixa })),
     criado_em: sale.rows[0].criado_em,
+    ...(offline ? { offline_faltas: avisoFaltas } : {}),
   };
 }
 

@@ -14,6 +14,7 @@ import { Field, Modal } from '../components/ui.jsx';
 import ClienteTelefone from '../components/ClienteTelefone.jsx';
 import FaixaEvento from '../components/FaixaEvento.jsx';
 import VendasDoCaixa from '../components/VendasDoCaixa.jsx';
+import * as off from '../utils/pdvOffline';
 import Cupom, { imprimirCupom as abrirImpressao, modoAutomatico, configDaVenda } from '../components/Cupom.jsx';
 import EscolherComplementos, { assinatura, precoComplementos, textoComplementos } from '../components/EscolherComplementos.jsx';
 
@@ -48,6 +49,15 @@ export default function PDV() {
   const podeSangria = podeAcessar(user, 'SangriaSuprimento');
   const podeDesconto = podeAcessar(user, 'Desconto');
   const podeFechar = podeAcessar(user, 'FecharCaixa');
+  // ---------- sem internet (copia da loja e fila de vendas no computador: utils/pdvOffline.js) ----------
+  const empresaId = user && user.empresaId;
+  const [semInternet, setSemInternet] = useState(typeof navigator !== 'undefined' && navigator.onLine === false);
+  const [copiaEm, setCopiaEm] = useState(null);
+  const [pendentes, setPendentes] = useState([]);
+  const [envio, setEnvio] = useState(null);
+  const [avisoFaltas, setAvisoFaltas] = useState(null);
+  const [filaAberta, setFilaAberta] = useState(false);
+  const vendasLocais = useRef({});
 
   // ---------- tela cheia ----------
   const [mostrarDicaEsc, setMostrarDicaEsc] = useState(false);
@@ -77,24 +87,40 @@ export default function PDV() {
 
   useEffect(() => {
     // So PDVs ativos (o backend ja limita aos da loja do usuario, se ele tiver uma).
-    api.get('/terminals').then((rows) => {
-      const ativos = rows.filter((t) => t.ativo);
+    const usar = (ativos) => {
       setTerminals(ativos);
       setTerminalId((atual) => (ativos.some((t) => t.id === atual) ? atual : (ativos[0] && ativos[0].id) || ''));
       if (ativos.length === 0) setSession(null);
-    }).catch((err) => toast.erro(err));
-  }, [toast]);
+    };
+    api.get('/terminals').then((rows) => {
+      const ativos = rows.filter((t) => t.ativo);
+      if (empresaId) off.guardarTerminais(empresaId, ativos);
+      usar(ativos);
+    }).catch(async (err) => {
+      // sem internet: os terminais guardados no computador
+      const guardados = off.ehFalhaDeRede(err) && empresaId ? await off.lerTerminais(empresaId) : null;
+      if (guardados) { setSemInternet(true); usar(guardados); } else toast.erro(err);
+    });
+  }, [toast, empresaId]);
 
   const loadSession = useCallback(async (tId) => {
     if (!tId) return;
     setSession(undefined);
     try {
-      setSession(await api.get(`/cash-sessions/current?terminal_id=${tId}`));
+      const s = await api.get(`/cash-sessions/current?terminal_id=${tId}`);
+      if (empresaId) off.guardarCaixa(empresaId, tId, s);
+      setSession(s);
     } catch (err) {
-      toast.erro(err);
+      // sem internet: o caixa que estava aberto (precisa ter sido aberto antes de a internet cair)
+      if (off.ehFalhaDeRede(err) && empresaId) {
+        setSemInternet(true);
+        const guardado = await off.lerCaixa(empresaId, tId);
+        if (guardado) { setSession(guardado); return; }
+        toast.erro('Sem internet: o caixa deste PDV precisa estar aberto antes de a internet cair.');
+      } else toast.erro(err);
       setSession(null);
     }
-  }, [toast]);
+  }, [toast, empresaId]);
 
   const [cart, setCart] = useState([]);
   const [faixaManual, setFaixaManual] = useState({}); // product_id -> faixa que o operador escolheu aplicar (so as 'Só se escolher')
@@ -121,6 +147,70 @@ export default function PDV() {
       await loadSession(terminalId);
     } catch (err) { toast.erro(err); }
   }
+
+  // Copia da loja: com internet, ao abrir o PDV e a cada 10 minutos (e depois de enviar vendas feitas sem internet).
+  const atualizarFila = useCallback(async () => { if (empresaId) setPendentes(await off.filaDa(empresaId)); }, [empresaId]);
+  useEffect(() => { atualizarFila(); }, [atualizarFila]);
+  useEffect(() => {
+    if (!empresaId || !terminalId) return undefined;
+    let vivo = true;
+    off.lerCopia(empresaId, terminalId).then((c) => { if (vivo) setCopiaEm(c ? c.gerado_em : null); });
+    if (semInternet) return () => { vivo = false; };
+    const fazer = () => off.atualizarCopia(empresaId, terminalId)
+      .then((c) => { if (vivo) setCopiaEm(c.gerado_em); })
+      .catch((err) => { if (vivo && off.ehFalhaDeRede(err)) setSemInternet(true); });
+    fazer();
+    const t = setInterval(fazer, 10 * 60 * 1000);
+    return () => { vivo = false; clearInterval(t); };
+  }, [empresaId, terminalId, semInternet]);
+  // Sem internet: confere a cada 15 s se voltou (e na hora, quando o navegador avisa). Caiu: o navegador avisa tambem.
+  useEffect(() => {
+    const caiu = () => setSemInternet(true);
+    const testar = () => api.get('/formas-pagamento?ativas=1').then(() => setSemInternet(false)).catch((err) => { if (!off.ehFalhaDeRede(err)) setSemInternet(false); });
+    window.addEventListener('offline', caiu);
+    window.addEventListener('online', testar);
+    const t = semInternet ? setInterval(testar, 15000) : null;
+    return () => { window.removeEventListener('offline', caiu); window.removeEventListener('online', testar); if (t) clearInterval(t); };
+  }, [semInternet]);
+  // Internet de volta: envia a fila sozinho (e tenta de novo a cada minuto enquanto houver venda guardada).
+  const enviarPendentes = useCallback(async () => {
+    if (!empresaId) return;
+    const r = await off.enviarFila(empresaId, setEnvio);
+    setEnvio(null);
+    if (r.ocupado) return;
+    await atualizarFila();
+    if (r.rede) setSemInternet(true);
+    if (r.enviadas > 0) {
+      toast.sucesso(`${r.enviadas} venda${r.enviadas === 1 ? '' : 's'} feita${r.enviadas === 1 ? '' : 's'} sem internet enviada${r.enviadas === 1 ? '' : 's'} ao sistema.`);
+      if (terminalId) off.atualizarCopia(empresaId, terminalId).then((c) => setCopiaEm(c.gerado_em)).catch(() => {});
+    }
+    if (r.faltas.length) setAvisoFaltas(r.faltas);
+    if (r.erros > 0) toast.erro(`${r.erros} venda${r.erros === 1 ? '' : 's'} feita${r.erros === 1 ? '' : 's'} sem internet não ${r.erros === 1 ? 'pôde' : 'puderam'} ser enviada${r.erros === 1 ? '' : 's'}: veja o motivo na faixa do PDV.`);
+  }, [empresaId, terminalId, atualizarFila, toast]);
+  const aEnviar = pendentes.filter((v) => !v.erro).length;
+  useEffect(() => {
+    if (semInternet || aEnviar === 0) return undefined;
+    enviarPendentes();
+    const t = setInterval(enviarPendentes, 60000);
+    return () => clearInterval(t);
+  }, [semInternet, aEnviar, enviarPendentes]);
+
+  // Busca de produtos: com internet, o servidor; sem internet (ou se a chamada falhar por rede), a copia da loja.
+  const buscarProdutos = useCallback(async (qs) => {
+    const local = async () => {
+      const copia = await off.lerCopia(empresaId, terminalId);
+      if (!copia) throw new Error('Sem internet e sem a cópia da loja neste computador: o PDV precisa ser aberto uma vez com internet.');
+      return off.buscarNaCopia(copia, qs);
+    };
+    if (semInternet && empresaId) return local();
+    try {
+      return await api.get(`/products/search?${qs}`);
+    } catch (err) {
+      if (!off.ehFalhaDeRede(err) || !empresaId) throw err;
+      setSemInternet(true);
+      return local();
+    }
+  }, [empresaId, terminalId, semInternet]);
 
   // ---------- busca e carrinho ----------
   const [busca, setBusca] = useState('');
@@ -197,7 +287,7 @@ export default function PDV() {
       setTemMais(false);
       timerBusca.current = setTimeout(async () => {
         try {
-          const lote = await api.get(`/products/search?q=${encodeURIComponent(filtro)}&limit=${LOTE}&offset=0&terminal_id=${terminalId}`);
+          const lote = await buscarProdutos(`q=${encodeURIComponent(filtro)}&limit=${LOTE}&offset=0&terminal_id=${terminalId}`);
           if (listaAtual.current !== filtro) return;
           setResults(lote);
           setTemMais(lote.length === LOTE);
@@ -212,7 +302,7 @@ export default function PDV() {
     if (termo.length < 2 || /^\d+$/.test(termo)) { setResults([]); return; }
     timerBusca.current = setTimeout(async () => {
       try {
-        setResults(await api.get(`/products/search?q=${encodeURIComponent(termo)}&terminal_id=${terminalId}`));
+        setResults(await buscarProdutos(`q=${encodeURIComponent(termo)}&terminal_id=${terminalId}`));
       } catch (err) { toast.erro(err); }
     }, 180);
   }
@@ -269,7 +359,7 @@ export default function PDV() {
     if (filtro === null || !temMais || carregandoMais) return;
     setCarregandoMais(true);
     try {
-      const lote = await api.get(`/products/search?q=${encodeURIComponent(filtro)}&limit=${LOTE}&offset=${results.length}&terminal_id=${terminalId}`);
+      const lote = await buscarProdutos(`q=${encodeURIComponent(filtro)}&limit=${LOTE}&offset=${results.length}&terminal_id=${terminalId}`);
       if (listaAtual.current !== filtro) return;
       setResults((atual) => [...atual, ...lote.filter((n) => !atual.some((a) => a.id === n.id))]);
       setTemMais(lote.length === LOTE);
@@ -307,7 +397,7 @@ export default function PDV() {
     let adicionou = false;
     if (ehCodigoDeBarras(termo)) {
       try {
-        const rows = await api.get(`/products/search?barcode=${encodeURIComponent(termo)}&terminal_id=${terminalId}`);
+        const rows = await buscarProdutos(`barcode=${encodeURIComponent(termo)}&terminal_id=${terminalId}`);
         if (rows.length === 0) toast.erro(`Código ${termo} não encontrado (ou produto inativo).`);
         else if (rows[0].quantidade_pack) {
           // Codigo de barras do PACK: lanca a quantidade da faixa (ex.: fardo com 6). Faixa 'so se escolher' fica aplicada pelo pack.
@@ -458,7 +548,7 @@ export default function PDV() {
       try {
         if (rep.itens.length === 0) { if (rep.telefone) setClienteTel(rep.telefone); navigate('/pdv', { replace: true, state: null }); return; }
         const ids = rep.itens.map((i) => i.product_id).join(',');
-        const prods = await api.get(`/products/search?ids=${ids}&terminal_id=${terminalId}`);
+        const prods = await buscarProdutos(`ids=${ids}&terminal_id=${terminalId}`);
         const linhas = [];
         const faltou = [];
         rep.itens.forEach((i, idx) => {
@@ -664,7 +754,31 @@ export default function PDV() {
         if (fa.forma_id) payload.forma_id = fa.forma_id;
         if (formaPagamento === 'dinheiro') payload.valor_recebido = recebido;
       }
-      const venda = await api.post('/sales', payload);
+      // chave unica da venda: se a internet cair no meio do envio, a venda vai para a fila com a MESMA chave (nunca duplica)
+      const chave = off.uuid();
+      payload.chave = chave;
+      let venda = null;
+      if (semInternet) venda = await venderSemInternet(payload, chave);
+      else {
+        try { venda = await api.post('/sales', payload); } catch (err) {
+          if (!off.ehFalhaDeRede(err)) throw err;
+          setSemInternet(true);
+          venda = await venderSemInternet(payload, chave);
+        }
+      }
+      if (venda.offline) {
+        // venda guardada no computador: cupom com os dados locais (imprime sozinho se a loja configurou)
+        setSucesso(venda);
+        setPagsVenda(misto ? pags : null);
+        setSucessoCompleta(venda);
+        setNotaSucesso(null);
+        setUltimaVendaId(venda.id);
+        const modoOff = modoAutomatico(venda);
+        if (modoOff) abrirImpressao(setCupom, venda, modoOff, (m) => toast.sucesso(m));
+        setCart([]);
+        setPagamentoAberto(false);
+        return;
+      }
       const fiscal = modoFiscal !== 'desligado' && emitirFiscal;
       const cpf = cpfNota.replace(/\D/g, '');
       setSucesso(venda);
@@ -690,6 +804,41 @@ export default function PDV() {
     }
   }
 
+  // Venda SEM INTERNET: vai para a fila do computador com o preco e a hora do momento; devolve a venda local (cupom e tela).
+  async function venderSemInternet(payload, chave) {
+    if (!session || !session.id) throw new Error('Sem internet: o caixa precisa estar aberto antes de a internet cair.');
+    const copia = await off.lerCopia(empresaId, terminalId);
+    if (!copia) throw new Error('Sem internet e sem a cópia da loja neste computador: o PDV precisa ser aberto uma vez com internet.');
+    const d = copia.dados;
+    const agora = new Date().toISOString();
+    const linhas = cart.map((i) => { const c = calcLinha(i); return { c, i }; });
+    const itens = payload.itens.map((it, k) => {
+      const { c, i } = linhas[k];
+      return { ...it, preco_unitario: Number(c.unit.toFixed(4)), subtotal: Number((c.unit * i.quantidade).toFixed(2)), preco_tabela: c.tabela, faixa_rotulo: c.faixa ? c.rotulo : null };
+    });
+    const { chave: _c, ...resto } = payload;
+    const corpo = { ...resto, itens, offline: { id: chave, criado_em: agora, operador_id: user.id } };
+    const numeroLocal = await off.proximoNumeroLocal(empresaId, terminalId);
+    await off.guardarNaFila({ id: chave, tenantId: empresaId, terminalId, criado_em: agora, numero_local: numeroLocal, total, payload: corpo });
+    await off.baixarNaCopia(empresaId, terminalId, itens);
+    await atualizarFila();
+    const pagamentos = misto
+      ? pags.map((p) => ({ forma: formaParaApi(p.forma).forma, valor: p.valorCent / 100, nome: rotuloForma(p.forma) }))
+      : [{ forma: formaParaApi(formaPagamento).forma, valor: total, nome: rotuloForma(formaPagamento) }];
+    const trocoVenda = misto ? trocoC / 100 : (formaPagamento === 'dinheiro' && Number.isFinite(recebido) ? Number((recebido - total).toFixed(2)) : null);
+    const venda = {
+      id: `off-${chave}`, offline: true, numero: `OFF-${numeroLocal}`, numero_pedido: null, criado_em: agora, status: 'concluida',
+      subtotal, desconto, total, taxa_servico: 0, troco: trocoVenda, valor_recebido: misto ? null : (formaPagamento === 'dinheiro' ? recebido : null),
+      forma_pagamento: pagamentos.reduce((m, p) => (p.valor >= m.valor ? p : m), pagamentos[0]).forma, pagamentos,
+      itens: cart.map((i, k) => ({ id: `${chave}-${k}`, product_nome: i.nome, unidade: i.unidade, codigo_interno: i.codigo_interno, quantidade: i.quantidade,
+        preco_unitario: itens[k].preco_unitario, subtotal: itens[k].subtotal, observacao: i.observacao || null, complementos: i.complementos || [] })),
+      location_nome: d.loja.nome, terminal_nome: d.terminal.nome, operador_nome: user.nome, empresa_nome: d.empresa_nome,
+      cupom_config: d.cupom_config, usa_comanda: d.loja.usa_comanda, nota_fiscal: null,
+    };
+    vendasLocais.current[venda.id] = venda;
+    return venda;
+  }
+
   // ---------- venda concluida e cupom ----------
   const [sucesso, setSucesso] = useState(null);
   const [sucessoCompleta, setSucessoCompleta] = useState(null);
@@ -697,6 +846,7 @@ export default function PDV() {
   const [cupom, setCupom] = useState(null);
 
   async function imprimirCupom(vendaId, modo = 'cliente') {
+    if (vendasLocais.current[vendaId]) { abrirImpressao(setCupom, vendasLocais.current[vendaId], modo, (m) => toast.sucesso(m)); return; }
     try {
       abrirImpressao(setCupom, await api.get(`/sales/${vendaId}`), modo, (m) => toast.sucesso(m));
     } catch (err) { toast.erro(err); }
@@ -718,6 +868,7 @@ export default function PDV() {
 
   async function registrarMovimento(e) {
     e.preventDefault();
+    if (semInternet) { toast.erro('Sem internet: sangria e suprimento precisam de conexão.'); return; }
     try {
       await api.post(`/cash-sessions/${session.id}/movements`, { tipo: movTipo, valor: parseNumero(movValor), motivo: movMotivo });
       toast.sucesso(movTipo === 'sangria' ? 'Sangria registrada.' : 'Suprimento registrado.');
@@ -731,6 +882,8 @@ export default function PDV() {
   async function fecharCaixa(e) {
     e.preventDefault();
     if (cart.length > 0) { toast.erro('Finalize ou cancele a venda em andamento antes de fechar o caixa.'); return; }
+    if (semInternet) { toast.erro('Sem internet: o caixa só pode ser fechado com conexão.'); return; }
+    if (pendentes.length > 0) { toast.erro('Ainda há vendas feitas sem internet para enviar: espere o envio terminar antes de fechar o caixa.'); return; }
     try {
       const resultado = await api.post(`/cash-sessions/${session.id}/close`, { valor_informado: parseNumero(valorContado || '0') });
       setFecharAberto(false);
@@ -861,6 +1014,21 @@ export default function PDV() {
           {podeFechar && <button onClick={() => setFecharAberto(true)}>Fechar caixa <kbd>F8</kbd></button>}
         </div>
       </div>
+
+      {(semInternet || pendentes.length > 0) && (
+        <div className={`pdv-offline ${semInternet ? 'sem' : pendentes.some((v) => v.erro) ? 'erro' : 'envio'}`} role="status">
+          {semInternet
+            ? <span>📴 <b>SEM INTERNET</b> — as vendas ficam guardadas neste computador e são enviadas sozinhas quando a internet voltar.
+              {pendentes.length > 0 && <> <b>{pendentes.length}</b> venda{pendentes.length === 1 ? '' : 's'} guardada{pendentes.length === 1 ? '' : 's'}.</>}
+              {copiaEm && <> Produtos e estoque de {dataHora(copiaEm)}.</>}</span>
+            : envio
+              ? <span>🔄 Enviando as vendas feitas sem internet: <b>{envio.feitas} de {envio.total}</b>…</span>
+              : pendentes.some((v) => v.erro)
+                ? <span>⚠ {pendentes.filter((v) => v.erro).length} venda(s) feita(s) sem internet não puderam ser enviadas.</span>
+                : <span>🔄 {pendentes.length} venda(s) feita(s) sem internet aguardando envio…</span>}
+          {pendentes.length > 0 && <button type="button" onClick={() => setFilaAberta(true)}>Ver vendas guardadas</button>}
+        </div>
+      )}
 
       <div className="pdv-body">
         <div className="pdv-busca">
@@ -1291,6 +1459,43 @@ export default function PDV() {
       )}
 
       {vendasCaixaAberto && session && <VendasDoCaixa sessionId={session.id} onClose={() => setVendasCaixaAberto(false)} />}
+      {filaAberta && (
+        <Modal titulo="Vendas feitas sem internet" subtitulo="Guardadas neste computador. São enviadas sozinhas quando a internet volta, com a hora e o preço da venda." onClose={() => setFilaAberta(false)} largura="larga">
+          {pendentes.length === 0 ? <p className="muted">Nenhuma venda guardada: tudo já foi enviado.</p> : (
+            <div className="tabela-wrap"><table className="compacta">
+              <thead><tr><th>Venda</th><th>Hora</th><th className="num">Total</th><th>Situação</th><th /></tr></thead>
+              <tbody>{pendentes.map((v) => (
+                <tr key={v.id}>
+                  <td><b>OFF-{v.numero_local}</b></td><td>{dataHora(v.criado_em)}</td><td className="num">{brl(v.total)}</td>
+                  <td>{v.erro ? <span className="texto-alerta">não enviada: {v.erro}</span> : semInternet ? 'aguardando a internet' : 'aguardando envio'}</td>
+                  <td className="num">{v.erro && <button type="button" className="btn-link perigo" onClick={async () => {
+                    if (!(await confirmar({ titulo: `Descartar a venda OFF-${v.numero_local}?`, mensagem: 'Ela não será registrada no sistema (use só se você já lançou esta venda de novo). Não dá para desfazer.', confirmar: 'Descartar', perigo: true }))) return;
+                    await off.descartarDaFila(v.id); await atualizarFila();
+                  }}>Descartar</button>}</td>
+                </tr>))}</tbody>
+            </table></div>
+          )}
+          <div className="modal-actions">
+            {!semInternet && pendentes.length > 0 && <button type="button" onClick={async () => {
+              for (const v of pendentes.filter((x) => x.erro)) await off.guardarNaFila({ ...v, erro: null });
+              await atualizarFila(); enviarPendentes();
+            }}>Tentar enviar de novo</button>}
+            <button type="button" onClick={() => setFilaAberta(false)}>Fechar</button>
+          </div>
+        </Modal>
+      )}
+      {avisoFaltas && (
+        <Modal titulo="Confira o estoque" subtitulo="Vendas feitas sem internet venderam itens que o sistema já não tinha em estoque (ex.: duas máquinas sem internet vendendo o mesmo item). As vendas entraram; o estoque baixou até zero." onClose={() => setAvisoFaltas(null)}>
+          <ul className="lista-simples">
+            {avisoFaltas.map((a) => (
+              <li key={a.numero}><span><b>Venda nº {a.numero}</b> (OFF-{a.numero_local})</span>
+                <span>{a.faltas.map((f) => `${f.quantidade} ${f.unidade} ${f.nome}`).join(' · ')}</span></li>
+            ))}
+          </ul>
+          <p className="form-hint">Confira e ajuste o estoque desses itens em Produtos &amp; Estoque.</p>
+          <div className="modal-actions"><button type="button" className="btn-primario" onClick={() => setAvisoFaltas(null)}>Entendi</button></div>
+        </Modal>
+      )}
 
       {movModalAberto && (
         <Modal titulo="Sangria / Suprimento" onClose={() => setMovModalAberto(false)}>

@@ -87,6 +87,7 @@ export function CupomCliente({ venda, config, teste }) {
         : <div className="cupom-dir">{(venda.pagamentos && venda.pagamentos[0] && venda.pagamentos[0].nome) || FORMA_PAGAMENTO[venda.forma_pagamento]}</div>)}
       {c.mostrar_troco && venda.troco !== null && venda.troco !== undefined && <div className="cupom-dir">Recebido {brl(venda.valor_recebido)} · Troco {brl(venda.troco)}</div>}
       {venda.status === 'cancelada' && <div className="cupom-centro"><strong>VENDA CANCELADA</strong></div>}
+      {venda.offline && <div className="cupom-centro cupom-pequeno">Venda feita sem internet · registrada no sistema quando a conexão voltar</div>}
       {c.rodape && (<><div className="cupom-linha" /><div className="cupom-centro cupom-texto">{c.rodape}</div></>)}
       {teste && <FaixaTeste />}
     </div>

@@ -298,7 +298,8 @@ router.get('/products/codigo-barras-livre', requireArea('Estoque'), async (req, 
 // na busca por codigo de barras, o produto volta mesmo sem saldo para o PDV avisar.
 router.get('/products/search', async (req, res) => {
   const { q, barcode, terminal_id } = req.query;
-  const limite = Math.min(Math.max(parseInt(req.query.limit, 10) || 30, 1), 100);
+  // catalogo=1: o PDV guarda o catalogo inteiro da loja para vender sem internet (paginas maiores)
+  const limite = Math.min(Math.max(parseInt(req.query.limit, 10) || 30, 1), req.query.catalogo === '1' ? 1000 : 100);
   const deslocamento = Math.max(parseInt(req.query.offset, 10) || 0, 0);
   let locationId = req.query.location_id || null;
   if (terminal_id) {

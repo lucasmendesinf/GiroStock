@@ -9,6 +9,7 @@ import { brl, dataHora, isoLocal, pct, qtd, FORMA_PAGAMENTO } from '../utils/for
 import { baixarCsv, numeroCsv } from '../utils/csv';
 import { AbaComparativos, AbaEstoque, AbaIndicadores } from './relatorios/Avancados.jsx';
 import AbaEventos from './relatorios/AbaEventos.jsx';
+import CancelarVendaModal from '../components/CancelarVendaModal.jsx';
 import { temModulo } from '../utils/permissions';
 
 const LIMITE = 30;
@@ -191,7 +192,7 @@ function AbaVendas({ query, onAbrirVenda }) {
       } while (offset < total);
       baixarCsv(nomeCsv('vendas', query),
         ['Nº', 'Pedido', 'Data/hora', 'Operador', 'Loja', 'PDV', 'Pagamento', 'Desconto (R$)', 'Total (R$)', 'Situação', 'Motivo do cancelamento'],
-        todas.map((h) => [h.numero, h.numero_pedido ?? '', dataHora(h.criado_em), h.operador_nome, h.location_nome, h.terminal_nome, h.qtd_formas > 1 ? 'Misto' : (FORMA_PAGAMENTO[h.forma_pagamento] || h.forma_pagamento),
+        todas.map((h) => [h.numero, h.numero_pedido ?? '', dataHora(h.criado_em), h.operador_nome, h.location_nome, h.terminal_nome, h.qtd_formas > 1 ? 'Misto' : (h.forma_nome || FORMA_PAGAMENTO[h.forma_pagamento] || h.forma_pagamento),
           numeroCsv(h.desconto), numeroCsv(h.total), h.status === 'cancelada' ? 'Cancelada' : 'Concluída', h.motivo_cancelamento || '']));
       toast.sucesso(`${todas.length} venda(s) exportada(s).`);
     } catch (err) { toast.erro(err); } finally { setExportando(false); }
@@ -285,7 +286,7 @@ function AbaVendas({ query, onAbrirVenda }) {
                   <td>{dataHora(h.criado_em)}</td>
                   <td className="col-opcional">{h.operador_nome}</td>
                   <td className="col-opcional">{h.location_nome}<div className="celula-sub">{h.terminal_nome}</div></td>
-                  <td className="col-opcional">{h.qtd_formas > 1 ? 'Misto' : FORMA_PAGAMENTO[h.forma_pagamento]}</td>
+                  <td className="col-opcional">{h.qtd_formas > 1 ? 'Misto' : h.forma_nome || FORMA_PAGAMENTO[h.forma_pagamento]}</td>
                   <td className="num">{brl(h.total)}{Number(h.desconto) > 0 && <div className="celula-sub">desc. {brl(h.desconto)}</div>}</td>
                   <td>{h.status === 'cancelada' ? <span className="badge-cancelada" title={h.motivo_cancelamento || ''}>Cancelada</span> : 'Concluída'}</td>
                 </tr>
@@ -365,32 +366,25 @@ function DetalheVenda({ id, onClose, onImprimir, onCancelada }) {
   const confirmar = useConfirm();
   const { user } = useAuth();
   const [venda, setVenda] = useState(null);
-  const [motivo, setMotivo] = useState('');
+  const [cancelando, setCancelando] = useState(false);
 
   useEffect(() => {
     api.get(`/sales/${id}`).then(setVenda).catch((err) => toast.erro(err));
   }, [id, toast]);
 
-  async function cancelar(e) {
-    e.preventDefault();
-    if (!(await confirmar({
-      titulo: `Cancelar a venda nº ${venda.numero}?`,
-      mensagem: `O estoque volta para ${venda.location_nome} e ${brl(venda.total)} sai do caixa aberto.${venda.nota_fiscal ? ` A NFC-e nº ${venda.nota_fiscal.numero} também é cancelada na SEFAZ (se o prazo já passou, a venda é cancelada e a nota vai para a lista de devolução).` : ''} Não dá para desfazer.`,
-      confirmar: 'Cancelar venda', perigo: true,
-    }))) return;
-    try {
-      const r = await api.post(`/sales/${venda.id}/cancel`, { motivo });
-      toast.sucesso(`Venda nº ${venda.numero} cancelada e estoque devolvido.${r && r.nfce_cancelada ? ` NFC-e nº ${r.nfce_cancelada.numero} cancelada na SEFAZ.` : ''}`);
-      onCancelada();
-      if (r && r.nfce_pendente) {
-        const ver = await confirmar({
-          titulo: `A NFC-e nº ${r.nfce_pendente.numero} não foi cancelada`,
-          mensagem: `A venda foi cancelada, mas a SEFAZ não aceitou cancelar a nota: ${r.nfce_pendente.motivo}. Ela ficou em Nota fiscal → Notas → “Precisam de devolução”, onde dá para gerar a NF-e de devolução.`,
-          confirmar: 'Ver notas para devolução',
-        });
-        if (ver) navigate('/nota-fiscal', { state: { aba: 'notas', devolucao: true } });
-      }
-    } catch (err) { toast.erro(err); }
+  // Depois de cancelar (com a permissao ou com a autorizacao de um administrador/gerente).
+  async function aposCancelar(r) {
+    setCancelando(false);
+    toast.sucesso(`Venda nº ${venda.numero} cancelada e estoque devolvido.${r && r.nfce_cancelada ? ` NFC-e nº ${r.nfce_cancelada.numero} cancelada na SEFAZ.` : ''}`);
+    onCancelada();
+    if (r && r.nfce_pendente) {
+      const ver = await confirmar({
+        titulo: `A NFC-e nº ${r.nfce_pendente.numero} não foi cancelada`,
+        mensagem: `A venda foi cancelada, mas a SEFAZ não aceitou cancelar a nota: ${r.nfce_pendente.motivo}. Ela ficou em Nota fiscal → Notas → “Precisam de devolução”, onde dá para gerar a NF-e de devolução.`,
+        confirmar: 'Ver notas para devolução',
+      });
+      if (ver) navigate('/nota-fiscal', { state: { aba: 'notas', devolucao: true } });
+    }
   }
 
   if (!venda) return null;
@@ -420,18 +414,19 @@ function DetalheVenda({ id, onClose, onImprimir, onCancelada }) {
       </div>
 
       {venda.status === 'cancelada' && (
-        <p className="error">Cancelada em {dataHora(venda.cancelado_em)} por {venda.cancelado_por_nome}: {venda.motivo_cancelamento}</p>
+        <p className="error">Cancelada em {dataHora(venda.cancelado_em)} por {venda.cancelado_por_nome}{venda.cancelamento_autorizado_por_nome ? `, autorizado por ${venda.cancelamento_autorizado_por_nome}` : ''}: {venda.motivo_cancelamento}</p>
       )}
 
-      {venda.pode_cancelar && (
-        <form onSubmit={cancelar} className="detail-section">
-          <span className="detail-section-title">Cancelar venda</span>
-          <Field label="Motivo do cancelamento *"><input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex: cliente desistiu" required minLength={3} /></Field>
-          <button type="submit" className="btn-link perigo">Cancelar esta venda</button>
-        </form>
+      {(venda.pode_cancelar || venda.pode_pedir_cancelamento) && (
+        <div className="detail-section">
+          <button type="button" className="btn-link perigo" onClick={() => setCancelando(true)}>
+            {venda.pode_cancelar ? 'Cancelar esta venda' : '🔒 Cancelar esta venda (pede autorização)'}
+          </button>
+        </div>
       )}
+      {cancelando && <CancelarVendaModal venda={venda} podeSozinho={!!venda.pode_cancelar} onClose={() => setCancelando(false)} onCancelada={aposCancelar} />}
       {venda.status === 'concluida' && !venda.caixa_aberto && <span className="form-hint">O caixa desta venda já foi fechado; ela não pode mais ser cancelada.</span>}
-      {venda.status === 'concluida' && venda.caixa_aberto && !venda.pode_cancelar && user && <span className="form-hint">Somente Administrador ou Gerente podem cancelar vendas.</span>}
+      {venda.status === 'concluida' && venda.caixa_aberto && !venda.pode_cancelar && !venda.pode_pedir_cancelamento && user && <span className="form-hint">Seu usuário não tem permissão para cancelar vendas.</span>}
 
       <div className="modal-actions">
         <button type="button" onClick={onClose}>Fechar</button>

@@ -146,7 +146,10 @@ router.get('/reports/sales-history', requireArea('Relatorios'), async (req, res)
   const total = await pool.query(`SELECT COUNT(*)::int AS total FROM sales s WHERE ${where}`, params);
   const { rows } = await pool.query(
     `SELECT s.id, s.numero, s.numero_pedido, s.criado_em, u.nome AS operador_nome, COALESCE(t.nome, 'Loja virtual (site)') AS terminal_nome, l.nome AS location_nome,
-            s.forma_pagamento, s.desconto, s.total, s.status, s.motivo_cancelamento
+            s.forma_pagamento, s.desconto, s.total, s.status, s.motivo_cancelamento,
+            (SELECT COUNT(*)::int FROM sale_payments sp WHERE sp.sale_id = s.id) AS qtd_formas,
+            (SELECT fp.nome FROM sale_payments sp JOIN formas_pagamento fp ON fp.id = sp.forma_id
+              WHERE sp.sale_id = s.id AND sp.forma = s.forma_pagamento ORDER BY sp.valor DESC LIMIT 1) AS forma_nome
      FROM sales s
      JOIN users u ON u.id = s.operador_id
      LEFT JOIN terminals t ON t.id = s.terminal_id

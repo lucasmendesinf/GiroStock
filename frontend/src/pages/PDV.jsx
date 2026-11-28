@@ -13,6 +13,7 @@ import PedidoForm, { ORIGENS, NOME_ORIGEM, PAGAMENTOS, vendaDoPedido } from '../
 import { Field, Modal } from '../components/ui.jsx';
 import ClienteTelefone from '../components/ClienteTelefone.jsx';
 import FaixaEvento from '../components/FaixaEvento.jsx';
+import VendasDoCaixa from '../components/VendasDoCaixa.jsx';
 import Cupom, { imprimirCupom as abrirImpressao, modoAutomatico, configDaVenda } from '../components/Cupom.jsx';
 import EscolherComplementos, { assinatura, precoComplementos, textoComplementos } from '../components/EscolherComplementos.jsx';
 
@@ -70,6 +71,7 @@ export default function PDV() {
   const [terminals, setTerminals] = useState([]);
   const [terminalId, setTerminalId] = useState(() => localStorage.getItem('girostock_terminal') || '');
   const [session, setSession] = useState(undefined); // undefined=carregando, null=fechado
+  const [vendasCaixaAberto, setVendasCaixaAberto] = useState(false); // F7: vendas deste caixa (cancelar com autorizacao)
   const [valorInicial, setValorInicial] = useState('');
   const terminal = terminals.find((t) => t.id === terminalId);
 
@@ -745,7 +747,7 @@ export default function PDV() {
   }
 
   // ---------- atalhos de teclado ----------
-  const algumModal = pagamentoAberto || !!sucesso || movModalAberto || fecharAberto || pedidoModal || !!comanda;
+  const algumModal = pagamentoAberto || !!sucesso || movModalAberto || fecharAberto || pedidoModal || !!comanda || vendasCaixaAberto;
   useEffect(() => {
     if (!session) return undefined;
     function onKey(e) {
@@ -778,6 +780,7 @@ export default function PDV() {
       if (e.key === 'F2') { e.preventDefault(); abrirPagamento(); }
       if (e.key === 'F4') { e.preventDefault(); if (podeSangria) setMovModalAberto(true); }
       if (e.key === 'F6') { e.preventDefault(); cancelarVendaAtual(); }
+      if (e.key === 'F7') { e.preventDefault(); setVendasCaixaAberto(true); }
       if (e.key === 'F8') { e.preventDefault(); if (podeFechar) setFecharAberto(true); }
       if (e.key === 'F9' && ultimaVendaId) { e.preventDefault(); imprimirCupom(ultimaVendaId); }
       // Esc: limpa a busca; com a busca ja vazia, sai do modo PDV.
@@ -853,6 +856,7 @@ export default function PDV() {
         <FaixaEvento locationId={terminal && terminal.location_id} />
         <div className="pdv-header-acoes">
           {podeSangria && <button onClick={() => setMovModalAberto(true)}>Sangria/Suprimento <kbd>F4</kbd></button>}
+          <button onClick={() => setVendasCaixaAberto(true)}>Vendas deste caixa <kbd>F7</kbd></button>
           {ultimaVendaId && <button onClick={() => imprimirCupom(ultimaVendaId)}>Reimprimir cupom <kbd>F9</kbd></button>}
           {podeFechar && <button onClick={() => setFecharAberto(true)}>Fechar caixa <kbd>F8</kbd></button>}
         </div>
@@ -1285,6 +1289,8 @@ export default function PDV() {
           </div>
         </Modal>
       )}
+
+      {vendasCaixaAberto && session && <VendasDoCaixa sessionId={session.id} onClose={() => setVendasCaixaAberto(false)} />}
 
       {movModalAberto && (
         <Modal titulo="Sangria / Suprimento" onClose={() => setMovModalAberto(false)}>

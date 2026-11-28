@@ -1592,6 +1592,27 @@ body.suporte-leitura main .btn-primario, body.suporte-leitura main form button[t
 .gc-menu button { min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-alt); color: var(--ivory); font-size: 15px; font-weight: 600; cursor: pointer; }
 .gc-menu button.perigo { color: var(--err); border-color: var(--err); }
 @media (min-width: 700px) { .gc { border-left: 1px solid var(--line); border-right: 1px solid var(--line); } }
+/* Garcom no iPhone: botoes com 44px (minimo da Apple), sem flash cinza ao tocar, sem zoom no toque duplo,
+   sem selecionar texto ao segurar o dedo e sem o "puxar para baixo" no meio da comanda. So no app do garcom. */
+html:has(.garcom-shell), html:has(.garcom-shell) body { overscroll-behavior-y: none; }
+.garcom-shell { -webkit-tap-highlight-color: transparent; }
+.garcom-shell button, .garcom-shell a, .garcom-shell input, .garcom-shell select { touch-action: manipulation; }
+.garcom-shell button, .garcom-shell a { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.garcom-shell .topbar-pdv { height: auto; min-height: 56px; padding-top: env(safe-area-inset-top); padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); }
+.garcom-shell .topbar .brand-link { min-width: 44px; min-height: 44px; align-items: center; justify-content: center; }
+.garcom-shell .user-box { gap: 8px; }
+.garcom-shell .user-box button:not(.theme-toggle) { min-height: 44px; padding: 0 18px; font-size: 14px; }
+.garcom-shell .theme-toggle { position: relative; }
+.garcom-shell .theme-toggle::after { content: ''; position: absolute; inset: -9px -4px; } /* area de toque de 44px sem mudar o desenho */
+.garcom-shell .gc-cats button { min-height: 44px; }
+.garcom-shell .gc-qtd button { width: 44px; height: 44px; }
+.garcom-shell .modal-close { min-width: 44px; min-height: 44px; margin: -10px -12px -10px 0; font-size: 26px; display: inline-flex; align-items: center; justify-content: center; }
+.garcom-shell .gc-rodape .gc-grande.gc-sec { min-height: 46px; padding: 11px 14px; font-size: 15px; }
+@media (max-height: 700px) { /* iPhone SE e afins: rodape mais baixo, sobra tela para os produtos */
+  .garcom-shell .gc-rodape { gap: 6px; padding-top: 8px; }
+  .garcom-shell .gc-rodape .gc-grande { min-height: 48px; padding: 12px 14px; }
+  .garcom-shell .gc-rodape .gc-grande.gc-sec { min-height: 44px; padding: 10px 14px; }
+}
 
 /* Caixa: comanda que pediu fechamento fica em destaque */
 tr.cmd-fechando td { background: var(--warn-soft); }

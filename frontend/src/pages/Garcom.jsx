@@ -428,7 +428,7 @@ function Comanda() {
                   <b className="gc-item-v">{brl(calcItem(i).unit * i.quantidade)}</b>
                 </div>
                 <div className="gc-item-bot">
-                  <input value={i.observacao} onChange={(e) => mudarObs(i.key, e.target.value)} placeholder="Observação (ex.: sem gelo)" maxLength={200} aria-label={`Observação de ${i.nome}`} />
+                  <input value={i.observacao} onChange={(e) => mudarObs(i.key, e.target.value)} placeholder="Obs. (ex.: sem gelo)" maxLength={200} aria-label={`Observação de ${i.nome}`} />
                   <div className="gc-qtd">
                     <button type="button" onClick={() => mudarQtd(i.key, -1)} aria-label="Diminuir">−</button>
                     <b>{i.quantidade}</b>
@@ -504,7 +504,7 @@ function Comanda() {
           )}
           {tudoPago ? (
             <button type="button" className="gc-grande gc-sec" onClick={encerrar}>Encerrar comanda (tudo pago)</button>
-          ) : aberta && (
+          ) : aberta && !semItensAtivos && (
             <button type="button" className="gc-grande gc-sec" disabled={semItensAtivos} onClick={pedirFechamento}>Pedir fechamento (chamar caixa)</button>
           )}
         </div>

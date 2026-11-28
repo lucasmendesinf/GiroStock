@@ -2132,3 +2132,11 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .fp-tabela td, .fp-tabela th { white-space: nowrap; }
 .fp-taxa { color: var(--warn); font-weight: 700; }
 .fp-exemplo { padding: 10px 12px; border-radius: 10px; background: var(--panel-alt); border: 1px solid var(--line); font-size: 13px; }
+
+/* PDV sem internet: faixa de situacao (sem internet / enviando / com erro) */
+.pdv-offline { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 10px; padding: 10px 14px; border-radius: 12px; font-size: 13.5px; border: 1px solid; }
+.pdv-offline.sem { background: rgba(224, 166, 60, .14); border-color: var(--warn); color: var(--ivory); }
+.pdv-offline.envio { background: var(--accent-soft); border-color: var(--accent-line); }
+.pdv-offline.erro { background: rgba(214, 84, 84, .12); border-color: var(--err); }
+.pdv-offline button { flex: none; }
+.pdv-offline button { background: transparent; color: inherit; border: 1px solid currentColor; border-radius: 8px; padding: 6px 12px; font-weight: 700; cursor: pointer; }

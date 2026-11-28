@@ -48,6 +48,12 @@ function pagamentosDoPdv(body, user) {
 
 router.post('/sales', requireArea('Vendas'), async (req, res) => {
   const body = req.body || {};
+  // chave: identificador da venda gerado no PDV. Se a internet cair no meio do envio, o PDV guarda a venda com a MESMA chave
+  // e manda de novo depois: ela nunca entra duas vezes.
+  if (isUuid(body.chave)) {
+    const ja = (await pool.query(`SELECT id, numero, total, criado_em FROM sales WHERE tenant_id = $1 AND offline_id = $2`, [req.user.tenantId, body.chave])).rows[0];
+    if (ja) return res.json({ ...ja, ja_existia: true });
+  }
   const descontoInformado = Number(body.desconto || 0);
   if (descontoInformado > 0 && !(req.user.areas && req.user.areas.Desconto)) {
     return res.status(403).json({ erro: 'Seu usuário não tem permissão para dar desconto' });
@@ -58,7 +64,7 @@ router.post('/sales', requireArea('Vendas'), async (req, res) => {
     await client.query('BEGIN');
     const misto = body.pagamentos !== undefined && body.pagamentos !== null;
     const venda = await registrarVenda(client, req.user, {
-      terminal_id: body.terminal_id, itens: body.itens, desconto: descontoInformado,
+      terminal_id: body.terminal_id, itens: body.itens, desconto: descontoInformado, chave: isUuid(body.chave) ? body.chave : null,
       ...(misto ? { pagamentos: pagamentosDoPdv(body, req.user) } : { forma_pagamento: body.forma_pagamento, forma_id: body.forma_id || null, valor_recebido: body.valor_recebido }),
     });
     await client.query('COMMIT');
@@ -69,6 +75,87 @@ router.post('/sales', requireArea('Vendas'), async (req, res) => {
   } finally {
     client.release();
   }
+});
+
+// PDV SEM INTERNET: venda feita offline e enviada quando a internet volta. Mesmo corpo do POST /sales, com:
+//  - offline: { id (uuid gerado no PDV), criado_em (hora real da venda), operador_id (quem vendeu) }
+//  - itens com preco_unitario / preco_tabela / faixa_rotulo / subtotal: o preco cobrado na hora (mudar o preco depois nao altera).
+// A mesma venda nunca entra duas vezes (offline_id). Sem estoque no sistema: entra assim mesmo e devolve o aviso (offline_faltas).
+router.post('/sales/offline', requireArea('Vendas'), async (req, res) => {
+  const body = req.body || {};
+  const off = body.offline || {};
+  if (!isUuid(off.id)) throw new HttpError(400, 'venda offline sem identificador');
+  const ja = (await pool.query(`SELECT id, numero, total, criado_em FROM sales WHERE tenant_id = $1 AND offline_id = $2`, [req.user.tenantId, off.id])).rows[0];
+  if (ja) return res.json({ ...ja, ja_existia: true });
+  const descontoInformado = Number(body.desconto || 0);
+  if (descontoInformado > 0 && !(req.user.areas && req.user.areas.Desconto)) {
+    return res.status(403).json({ erro: 'Seu usuário não tem permissão para dar desconto' });
+  }
+  // hora real da venda (nunca no futuro: relogio do computador adiantado vira "agora")
+  let criadoEm = new Date(off.criado_em);
+  if (Number.isNaN(criadoEm.getTime())) throw new HttpError(400, 'hora da venda offline inválida');
+  if (criadoEm.getTime() > Date.now()) criadoEm = new Date();
+  // quem vendeu (o login pode ter expirado e outra pessoa entrou): precisa ser usuario ativo da empresa
+  let operadorId = req.user.id;
+  if (off.operador_id && off.operador_id !== req.user.id) {
+    const op = isUuid(off.operador_id) ? (await pool.query(`SELECT id FROM users WHERE id = $1 AND tenant_id = $2`, [off.operador_id, req.user.tenantId])).rows[0] : null;
+    if (op) operadorId = op.id;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const misto = body.pagamentos !== undefined && body.pagamentos !== null;
+    const venda = await registrarVenda(client, req.user, {
+      terminal_id: body.terminal_id, itens: body.itens, desconto: descontoInformado, precos_do_pedido: true,
+      offline: { id: off.id, criado_em: criadoEm.toISOString(), operador_id: operadorId },
+      ...(misto ? { pagamentos: pagamentosDoPdv(body, req.user) } : { forma_pagamento: body.forma_pagamento, forma_id: body.forma_id || null, valor_recebido: body.valor_recebido }),
+    });
+    await client.query('COMMIT');
+    res.status(201).json(venda);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    if (err.code === '23505' && String(err.constraint || '').includes('offline')) {
+      const r = (await pool.query(`SELECT id, numero, total, criado_em FROM sales WHERE tenant_id = $1 AND offline_id = $2`, [req.user.tenantId, off.id])).rows[0];
+      if (r) return res.json({ ...r, ja_existia: true });
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+});
+
+// Dados que o PDV guarda no computador para vender SEM INTERNET (alem do catalogo, que vem de /products/search?catalogo=1):
+// codigos de barras de pack, formas de pagamento ativas, dados do cupom da loja e do terminal.
+router.get('/pdv/offline/dados', requireArea('Vendas'), async (req, res) => {
+  const t = await getOwned(pool, 'terminals', req.query.terminal_id, req.user.tenantId, { columns: 'id, nome, location_id' });
+  assertLocationAccess(req.user, t.location_id, 'vender neste local');
+  const loja = (await pool.query(
+    `SELECT l.id, l.nome, l.usa_comanda, l.cupom_config, tn.nome AS empresa_nome FROM locations l JOIN tenants tn ON tn.id = l.tenant_id WHERE l.id = $1`, [t.location_id]
+  )).rows[0];
+  const packs = (await pool.query(
+    `SELECT DISTINCT ON (f.ean_pack) f.ean_pack AS ean, f.product_id, f.id AS faixa_id, f.quantidade_minima
+     FROM produto_faixas f WHERE f.tenant_id = $1 AND f.ativo AND f.ean_pack IS NOT NULL AND (f.location_id = $2 OR f.location_id IS NULL)
+     ORDER BY f.ean_pack, (f.location_id IS NULL)`, [req.user.tenantId, t.location_id]
+  )).rows;
+  const formas = await require('../services/formasPagamento').listar(pool, req.user.tenantId, { ativas: true });
+  res.json({
+    gerado_em: new Date().toISOString(), terminal: { id: t.id, nome: t.nome }, loja: { id: loja.id, nome: loja.nome, usa_comanda: loja.usa_comanda },
+    empresa_nome: loja.empresa_nome, cupom_config: configEfetiva(loja.cupom_config), packs, formas,
+  });
+});
+
+// Vendas sem internet que entraram sem estoque no sistema (aviso para conferir o estoque).
+router.get('/sales/offline/avisos', requireArea('Vendas'), async (req, res) => {
+  const locais = filtroLocais(req.user, req.query.location_id || null);
+  const { rows } = await pool.query(
+    `SELECT s.id, s.numero, s.criado_em, s.offline_sincronizada_em, s.offline_faltas, l.nome AS location_nome
+     FROM sales s JOIN locations l ON l.id = s.location_id
+     WHERE s.tenant_id = $1 AND s.offline_faltas IS NOT NULL AND s.status = 'concluida'
+       AND s.offline_sincronizada_em > now() - interval '30 days' AND ($2::uuid[] IS NULL OR s.location_id = ANY($2::uuid[]))
+     ORDER BY s.criado_em DESC LIMIT 100`,
+    [req.user.tenantId, locais]
+  );
+  res.json(rows);
 });
 
 // Cancela uma venda devolvendo o estoque (produtos e insumos) ao local da venda.
@@ -279,7 +366,8 @@ router.get('/sales/:id', async (req, res) => {
             tn.nome AS empresa_nome, l.usa_comanda, l.cupom_config,
             s.location_id, l.nome AS location_nome, COALESCE(t.nome, 'Loja virtual (site)') AS terminal_nome, u.nome AS operador_nome,
             s.cash_session_id, (s.cash_session_id IS NULL OR cs.fechado_em IS NULL) AS caixa_aberto,
-            s.cancelado_em, s.motivo_cancelamento, uc.nome AS cancelado_por_nome, ua.nome AS cancelamento_autorizado_por_nome
+            s.cancelado_em, s.motivo_cancelamento, uc.nome AS cancelado_por_nome, ua.nome AS cancelamento_autorizado_por_nome,
+            s.offline_sincronizada_em IS NOT NULL AS feita_sem_internet, s.offline_sincronizada_em, s.offline_faltas
      FROM sales s
      JOIN locations l ON l.id = s.location_id
      LEFT JOIN terminals t ON t.id = s.terminal_id

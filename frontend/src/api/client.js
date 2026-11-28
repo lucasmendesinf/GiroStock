@@ -10,11 +10,19 @@ async function request(path, { method = 'GET', body, token: tokenExplicito } = {
   const token = tokenExplicito || getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(`${BASE_URL}${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(`${BASE_URL}${path}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    // Sem conexao com o servidor (internet caiu): erro SEM status (o PDV usa isso para trabalhar sem internet).
+    const erro = new Error('Sem conexão com o servidor: verifique a internet.');
+    erro.semConexao = true;
+    throw erro;
+  }
 
   if (res.status === 204) return null;
 

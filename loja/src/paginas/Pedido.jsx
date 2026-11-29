@@ -58,6 +58,7 @@ export default function Pedido() {
       <div className="bloco-topo"><h1>Pedido #{p.numero}</h1><span className={`etiqueta etapa-${p.etapa}`}>{p.etapa_nome}</span></div>
       <p className="dica">Feito em {dataHora(p.criado_em)}{p.previsao_min && p.etapa !== 'aguardando_pagamento' ? ` · previsão de ${p.previsao_min} min` : ''}</p>
 
+      {conta && conta.convidado && conta.tem_senha === false && <div className="painel dica-conta">Comprou sem cadastro? <Link to="/conta">Crie uma senha</Link> para entrar depois com o seu e-mail e acompanhar este pedido.</div>}
       {p.etapa === 'cancelado' && <div className="painel alerta">Pedido cancelado{p.motivo_cancelamento ? `: ${p.motivo_cancelamento}` : ''}.{p.pagamento.situacao === 'estornado' ? ' O valor pago foi devolvido pelo Mercado Pago.' : ''}</div>}
 
       {p.etapa === 'aguardando_pagamento' && (

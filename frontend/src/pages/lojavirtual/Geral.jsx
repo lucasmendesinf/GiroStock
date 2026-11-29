@@ -70,7 +70,7 @@ export default function Geral({ dados, onMudou }) {
 
 function DadosDaLoja({ c, salvar }) {
   const toast = useToast();
-  const [f, setF] = useState({ nome: c.nome, descricao: c.descricao, whatsapp: c.whatsapp, telefone: c.telefone, email: c.email, endereco: c.endereco, instagram: c.instagram, aviso: c.aviso, site_maior_idade: !!c.site_maior_idade });
+  const [f, setF] = useState({ nome: c.nome, descricao: c.descricao, whatsapp: c.whatsapp, telefone: c.telefone, email: c.email, endereco: c.endereco, instagram: c.instagram, aviso: c.aviso, site_maior_idade: !!c.site_maior_idade, compra_sem_conta: !!c.compra_sem_conta });
   const [logo, setLogo] = useState({ id: c.logo_id, url: c.logo_url });
   const [enviando, setEnviando] = useState(false);
   const mudar = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -107,6 +107,7 @@ function DadosDaLoja({ c, salvar }) {
       </div>
       <Field label="Aviso no topo do site" hint="Ex.: Entregas até as 23h. Deixe vazio para não mostrar."><input value={f.aviso} onChange={mudar('aviso')} maxLength={200} /></Field>
       <label className="check"><input type="checkbox" checked={f.site_maior_idade} onChange={(e) => setF({ ...f, site_maior_idade: e.target.checked })} /> Site para maiores de 18 anos: perguntar a idade ao entrar (ex.: tabacaria)</label>
+      {c.tipo !== 'cardapio' && <label className="check"><input type="checkbox" checked={f.compra_sem_conta} onChange={(e) => setF({ ...f, compra_sem_conta: e.target.checked })} /> Permitir comprar sem criar conta (o cliente informa só nome, e-mail e celular)</label>}
       <div><button type="submit" className="btn-primario">Salvar dados</button></div>
     </form>
   );

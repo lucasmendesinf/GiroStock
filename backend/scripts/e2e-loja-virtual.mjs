@@ -940,6 +940,29 @@ check('domínio que não existe: "não abre" e sem cadeado, explicando', d27 && 
 check('cliente (Administrador) não verifica domínio do Master -> 403', (await api('GET', `/master/empresas/${empresa}/loja-virtual/dns`, null, A)).s === 403);
 await api('PUT', `/master/empresas/${empresa}/loja-virtual`, { dominios: 'www.lanchoneteja.com.br\nlanchoneteja.com.br' }, MAS);
 
+console.log('\n# 28. Comprar sem criar conta (loja online)');
+check('loja online permite comprar sem conta (padrão)', (await loja('GET', '/loja')).j.compra_sem_conta === true);
+const tel28 = `119${String(Date.now()).slice(-8)}`;
+const email28 = `convidado.${Date.now()}@teste.com`;
+check('e-mail que já tem conta -> 409 pedindo para entrar', ((r) => r.s === 409 && /e-mail/.test(r.j.erro))(await loja('POST', '/conta/convidado', { nome: 'Fulano Teste', email: 'joao@teste.com', telefone: tel28 }, null, IP())));
+check('celular que já tem conta -> 409', (await loja('POST', '/conta/convidado', { nome: 'Fulano Teste', email: `x.${Date.now()}@teste.com`, telefone: '11955554444' }, null, IP())).s === 409);
+check('e-mail inválido -> 400', (await loja('POST', '/conta/convidado', { nome: 'Fulano Teste', email: 'nao-e-email', telefone: tel28 }, null, IP())).s === 400);
+const conv28 = await loja('POST', '/conta/convidado', { nome: 'Carla Convidada', email: email28, telefone: tel28 }, null, IP());
+check('sem cadastro: só nome, e-mail e celular (sem senha)', conv28.s === 201 && conv28.j.token && conv28.j.conta.convidado === true && conv28.j.conta.tem_senha === false, conv28.j);
+const TC28 = conv28.j.token;
+const t28 = new Date(Date.now() - 1000);
+const p28 = await loja('POST', '/pedidos', { itens: [{ product_id: REFRI.id, quantidade: 1 }], tipo: 'retirada', pagamento: { metodo: 'pix' } }, TC28, IP());
+check('compra normalmente e acompanha o pedido', p28.s === 201 && (await loja('GET', `/pedidos/${p28.j.id}`, null, TC28)).s === 200, p28.j);
+check('recebe o e-mail "Recebemos seu pedido"', !!(await ate(async () => emailsDe(email28, t28).find((m) => m.assunto.includes(`nº ${p28.j.numero}`)))));
+check('sem senha, não entra por senha', (await loja('POST', '/conta/login', { email: email28, senha: 'qualquer123' }, null, IP())).s === 401);
+const cs28 = await loja('PUT', '/conta/senha', { nova_senha: 'Nova12345' }, TC28);
+check('cria a senha depois (sem senha atual) e vira conta normal', cs28.s === 200 && cs28.j.conta.convidado === false && cs28.j.conta.tem_senha === true, cs28.j);
+check('agora entra com e-mail e senha e vê o pedido', ((r) => r.s === 200 && r.j.token)(await loja('POST', '/conta/login', { email: email28, senha: 'Nova12345' }, null, IP())));
+check('trocar de novo pede a senha atual', (await loja('PUT', '/conta/senha', { nova_senha: 'Outra12345' }, cs28.j.token)).s === 400);
+await api('PUT', '/loja-virtual', { compra_sem_conta: false }, A);
+check('lojista desliga: o site pede conta (409)', (await loja('GET', '/loja')).j.compra_sem_conta === false && (await loja('POST', '/conta/convidado', { nome: 'Outro Convidado', email: `y.${Date.now()}@teste.com`, telefone: `119${String(Date.now() + 7).slice(-8)}` }, null, IP())).s === 409);
+await api('PUT', '/loja-virtual', { compra_sem_conta: true }, A);
+
 await prod.query(`DELETE FROM lv_lojas WHERE tenant_id = $1`, [outra]).catch(() => {});
 await prod.query(`DELETE FROM tenants WHERE id = $1`, [outra]).catch(() => {}); // pode ficar se houver auditoria
 

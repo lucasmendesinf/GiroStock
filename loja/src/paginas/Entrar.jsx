@@ -23,7 +23,7 @@ export default function Entrar({ modo }) {
 
 // Entrar, criar conta e recuperar a senha por e-mail e senha (loja de varejo).
 function EntrarEmail({ modo }) {
-  const { entrar, avisar } = useLoja();
+  const { entrar, avisar, loja } = useLoja();
   const navegar = useNavigate();
   const [params] = useSearchParams();
   const depois = params.get('depois') || '/';
@@ -62,9 +62,12 @@ function EntrarEmail({ modo }) {
   }
 
   const titulo = { entrar: 'Entrar', cadastro: 'Criar conta', recuperar: 'Recuperar senha' }[modo];
+  // Vindo do carrinho: a loja online pode deixar comprar sem criar conta (so nome, e-mail e celular)
+  const semConta = modo === 'entrar' && depois.startsWith('/finalizar') && loja && loja.compra_sem_conta;
   return (
     <section className="bloco caixa-estreita">
-      <h1>{titulo}</h1>
+      {semConta && <CompraSemConta depois={depois} />}
+      <h1>{semConta ? 'Já tenho conta' : titulo}</h1>
       <form className="formulario" onSubmit={enviar}>
         {modo === 'cadastro' && (
           <>
@@ -103,5 +106,38 @@ function EntrarEmail({ modo }) {
         {modo === 'recuperar' && <Link to={`/entrar${qs}`}>Voltar para entrar</Link>}
       </div>
     </section>
+  );
+}
+
+// Comprar sem criar conta: nome, e-mail e celular. Depois da compra, o cliente pode criar uma senha (Minha conta).
+function CompraSemConta({ depois }) {
+  const { entrar } = useLoja();
+  const navegar = useNavigate();
+  const [f, setF] = useState({ nome: '', email: '', telefone: '', aceita_mensagens: false });
+  const [erro, setErro] = useState(null);
+  const [enviando, setEnviando] = useState(false);
+  const mudar = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  async function continuar(e) {
+    e.preventDefault();
+    setErro(null);
+    setEnviando(true);
+    try {
+      entrar(await api.post('/conta/convidado', f));
+      navegar(depois, { replace: true });
+    } catch (err) { setErro(err.message); } finally { setEnviando(false); }
+  }
+  return (
+    <div className="painel compra-sem-conta">
+      <h1>Comprar sem cadastro</h1>
+      <p className="dica">Só precisamos destes dados para o pedido e para avisar você sobre a entrega.</p>
+      <form className="formulario" onSubmit={continuar}>
+        <label className="campo"><span>Nome completo</span><input value={f.nome} onChange={mudar('nome')} autoComplete="name" required minLength={3} /></label>
+        <label className="campo"><span>E-mail</span><input type="email" value={f.email} onChange={mudar('email')} autoComplete="email" required /></label>
+        <label className="campo"><span>Celular (WhatsApp)</span><input value={f.telefone} onChange={mudar('telefone')} inputMode="tel" autoComplete="tel" placeholder="(11) 99999-0000" required /></label>
+        <label className="marcar"><input type="checkbox" checked={f.aceita_mensagens} onChange={mudar('aceita_mensagens')} /> Quero receber promoções pelo WhatsApp</label>
+        {erro && <p className="erro-texto">{erro}</p>}
+        <button type="submit" className="botao largo" disabled={enviando}>{enviando ? 'Aguarde…' : 'Continuar para o pagamento'}</button>
+      </form>
+    </div>
   );
 }

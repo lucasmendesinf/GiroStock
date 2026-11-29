@@ -53,6 +53,7 @@ async function configTela(l, base) {
     banners: (l.banners || []).map((b) => ({ ...b, url: lv.urlImagem(base, b.imagem_id) })),
     telefone: l.telefone, whatsapp: l.whatsapp, email: l.email, endereco: l.endereco, instagram: l.instagram, aviso: l.aviso,
     // Lei do e-commerce: o que o lojista escreveu (vazio = automatico) e o que o site mostra
+    compra_sem_conta: !!l.compra_sem_conta,
     razao_social: l.razao_social || '', cnpj: l.cnpj || '', politica_trocas: l.politica_trocas || '', politica_privacidade: l.politica_privacidade || '',
     empresa_site: await lojaLegal.empresaDaLoja(l, pool),
     politicas_padrao: {
@@ -185,6 +186,7 @@ router.put('/loja-virtual', async (req, res) => {
       return Number(n.toFixed(2));
     }),
     site_maior_idade: v('site_maior_idade', (x) => !!x),
+    compra_sem_conta: v('compra_sem_conta', (x) => !!x),
     razao_social: v('razao_social', (x) => texto(x, 120) || null),
     cnpj: v('cnpj', (x) => {
       const d = String(x || '').replace(/\D/g, '');

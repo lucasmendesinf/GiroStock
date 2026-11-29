@@ -501,6 +501,7 @@ async function dadosPublicos(loja, base) {
     // Lei do e-commerce: nome empresarial, CNPJ e endereco no rodape; politicas em /politica/trocas e /politica/privacidade
     empresa: await lojaLegal.empresaDaLoja(loja),
     maior_idade: !!loja.site_maior_idade, // pergunta a idade ao entrar no site
+    compra_sem_conta: tipoValido(loja.tipo) !== 'cardapio' && !!loja.compra_sem_conta, // loja online: comprar sem criar conta
     no_ar: !!loja.publicada,
     recebendo_pedidos: situacao.ok,
     motivo_fechada: situacao.motivo,

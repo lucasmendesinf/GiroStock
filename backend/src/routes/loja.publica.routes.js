@@ -85,7 +85,7 @@ async function contaDoToken(req, obrigatorio = true) {
 const comConta = async (req, res, next) => { req.conta = await contaDoToken(req); next(); };
 
 function contaPublica(c) {
-  return { id: c.id, nome: c.nome, email: c.email, telefone: c.telefone, cpf: c.cpf, aceita_mensagens: c.aceita_mensagens, tem_senha: !!c.senha_hash, criado_em: c.criado_em };
+  return { id: c.id, nome: c.nome, email: c.email, telefone: c.telefone, cpf: c.cpf, aceita_mensagens: c.aceita_mensagens, tem_senha: !!c.senha_hash, convidado: !!c.convidado, criado_em: c.criado_em };
 }
 
 function validarEmail(v) {
@@ -241,6 +241,41 @@ router.post('/conta/cadastro', limitar('lv-cadastro', 10, 3600 * 1000), async (r
       if (/telefone/.test(String(err.constraint))) throw new HttpError(409, 'já existe uma conta com este telefone: entre com o código enviado ao celular');
       throw new HttpError(409, 'já existe uma conta com este e-mail: entre ou recupere a senha');
     }
+    throw err;
+  } finally {
+    client.release();
+  }
+});
+
+// Comprar sem criar conta (loja online): nome, e-mail e celular; cria uma conta sem senha so para o pedido seguir.
+// E-mail ou celular que ja tem conta: precisa entrar (ninguem compra "como" outra pessoa nem ve os pedidos dela).
+router.post('/conta/convidado', limitar('lv-convidado', 10, 3600 * 1000), async (req, res) => {
+  if (lv.fluxoDaLoja(req.loja) !== 'ecommerce' || !req.loja.compra_sem_conta) throw new HttpError(409, 'esta loja pede que você entre ou crie uma conta para comprar');
+  const b = req.body || {};
+  const nome = texto(b.nome, 120);
+  if (nome.length < 3) throw new HttpError(400, 'informe seu nome completo');
+  const mail = validarEmail(b.email);
+  const telefone = validarTelefone(b.telefone);
+  const aceita = !!b.aceita_mensagens;
+  const existe = (await db().query(
+    `SELECT (lower(email) = $2) AS mesmo_email FROM lv_contas WHERE tenant_id = $1 AND (lower(email) = $2 OR telefone = $3) AND ativo LIMIT 1`,
+    [req.loja.tenant_id, mail, telefone]
+  )).rows[0];
+  if (existe) throw new HttpError(409, existe.mesmo_email ? 'já existe uma conta com este e-mail: entre com a sua senha (ou recupere a senha)' : 'já existe uma conta com este celular: entre na sua conta para comprar');
+  const client = await db().connect();
+  try {
+    await client.query('BEGIN');
+    const customerId = await clienteDoSistema(client, req.loja.tenant_id, nome, telefone, aceita);
+    const { rows } = await client.query(
+      `INSERT INTO lv_contas (tenant_id, customer_id, nome, email, telefone, aceita_mensagens, convidado, ultimo_login_em)
+       VALUES ($1, $2, $3, $4, $5, $6, true, now()) RETURNING *`,
+      [req.loja.tenant_id, customerId, nome, mail, telefone, aceita]
+    );
+    await client.query('COMMIT');
+    res.status(201).json({ token: emitirToken(rows[0]), conta: contaPublica(rows[0]) });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    if (err.code === '23505') throw new HttpError(409, 'já existe uma conta com este e-mail ou celular: entre na sua conta');
     throw err;
   } finally {
     client.release();
@@ -439,15 +474,17 @@ router.put('/conta', comConta, async (req, res) => {
 
 router.put('/conta/senha', comConta, limitar('lv-senha', 10, 15 * 60 * 1000), async (req, res) => {
   const b = req.body || {};
-  if (!req.conta.senha_hash) throw new HttpError(409, 'esta conta entra pelo código enviado ao celular e não tem senha');
-  if (!(await bcrypt.compare(String(b.senha_atual || ''), req.conta.senha_hash))) throw new HttpError(400, 'senha atual incorreta');
+  // Compra sem conta: cria a senha agora (sem senha atual) e a conta vira uma conta normal (entra com e-mail e senha).
+  const criando = !req.conta.senha_hash && req.conta.convidado && !!req.conta.email;
+  if (!req.conta.senha_hash && !criando) throw new HttpError(409, 'esta conta entra pelo código enviado ao celular e não tem senha');
+  if (!criando && !(await bcrypt.compare(String(b.senha_atual || ''), req.conta.senha_hash))) throw new HttpError(400, 'senha atual incorreta');
   const nova = validarSenha(b.nova_senha);
   // Troca de senha encerra as outras sessoes; esta recebe um token novo.
   const { rows } = await db().query(
-    `UPDATE lv_contas SET senha_hash = $2, sessoes_validas_desde = now() - interval '1 second' WHERE id = $1 RETURNING *`,
+    `UPDATE lv_contas SET senha_hash = $2, convidado = false, sessoes_validas_desde = now() - interval '1 second' WHERE id = $1 RETURNING *`,
     [req.conta.id, await bcrypt.hash(nova, 10)]
   );
-  res.json({ token: emitirToken(rows[0]) });
+  res.json({ token: emitirToken(rows[0]), conta: contaPublica(rows[0]) });
 });
 
 // Excluir a conta (LGPD): apaga os dados pessoais da conta e os enderecos; os pedidos continuam no historico da loja.

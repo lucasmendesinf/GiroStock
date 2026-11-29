@@ -28,6 +28,10 @@ export default function Conta() {
     e.preventDefault();
     try { const r = await api.put('/conta/senha', { senha_atual: senha.atual, nova_senha: senha.nova }); atualizarConta(null, r.token); setSenha({ atual: '', nova: '' }); avisar('Senha alterada'); } catch (err) { avisar(err.message, 'erro'); }
   }
+  async function criarSenha(e) {
+    e.preventDefault();
+    try { const r = await api.put('/conta/senha', { nova_senha: senha.nova }); atualizarConta(r.conta, r.token); setSenha({ atual: '', nova: '' }); avisar('Senha criada: agora você entra com e-mail e senha'); } catch (err) { avisar(err.message, 'erro'); }
+  }
   async function removerEndereco(e) {
     if (!window.confirm(`Remover o endereço "${e.rotulo}"?`)) return;
     try { await api.del(`/conta/enderecos/${e.id}`); setEnderecos(await api.get('/conta/enderecos')); } catch (err) { avisar(err.message, 'erro'); }
@@ -83,6 +87,12 @@ export default function Conta() {
         <label className="campo"><span>Senha atual</span><input type="password" value={senha.atual} onChange={(e) => setSenha({ ...senha, atual: e.target.value })} autoComplete="current-password" required /></label>
         <label className="campo"><span>Nova senha</span><input type="password" value={senha.nova} onChange={(e) => setSenha({ ...senha, nova: e.target.value })} autoComplete="new-password" required minLength={8} /><small>Pelo menos 8 caracteres, com letras e números.</small></label>
         <button type="submit" className="botao botao-claro">Trocar senha</button>
+      </form>}
+      {conta.convidado && conta.tem_senha === false && <form className="painel formulario" onSubmit={criarSenha}>
+        <h2>Criar senha</h2>
+        <p className="dica">Você comprou sem cadastro. Crie uma senha para entrar depois com o e-mail <b>{conta.email}</b> e acompanhar seus pedidos.</p>
+        <label className="campo"><span>Senha</span><input type="password" value={senha.nova} onChange={(e) => setSenha({ ...senha, nova: e.target.value })} autoComplete="new-password" required minLength={8} /><small>Pelo menos 8 caracteres, com letras e números.</small></label>
+        <button type="submit" className="botao">Criar senha</button>
       </form>}
       <button type="button" className="link perigo centro" onClick={excluir}>Excluir minha conta</button>
     </section>

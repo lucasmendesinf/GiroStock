@@ -14,7 +14,7 @@ const resumir = (s, max = 160) => {
 };
 const brl = (v) => `R$ ${Number(v || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PAGINAS_PUBLICAS = new Set(['', 'produtos']);
+const PAGINAS_PUBLICAS = new Set(['', 'produtos', 'politica']);
 
 // Origem da requisicao (o endereco que o cliente usou: dominio proprio, subdominio ou o do sistema).
 function origem(req) {
@@ -69,6 +69,11 @@ async function metaDaPagina(req) {
       meta.url = `${raiz}/produtos`;
       if (req.query.busca || req.query.promocao) meta.indexar = false;
     }
+  } else if (partes[0] === 'politica' && ['trocas', 'privacidade'].includes(partes[1])) {
+    const tit = { trocas: 'Trocas e devoluções', privacidade: 'Política de privacidade' }[partes[1]];
+    meta.titulo = `${tit} | ${nomeLoja}`;
+    meta.descricao = `${tit} da ${nomeLoja}.`;
+    meta.url = `${raiz}/politica/${partes[1]}`;
   } else if (!PAGINAS_PUBLICAS.has(partes[0])) {
     meta.indexar = false;
   }

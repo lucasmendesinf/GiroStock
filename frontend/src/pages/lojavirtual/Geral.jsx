@@ -61,6 +61,7 @@ export default function Geral({ dados, onMudou }) {
       </div>
 
       <DadosDaLoja c={c} salvar={salvar} />
+      <DadosLegais c={c} salvar={salvar} />
       <Funcionamento c={c} locais={dados.locais} salvar={salvar} />
       <Integracao c={c} onMudou={onMudou} />
     </div>
@@ -107,6 +108,50 @@ function DadosDaLoja({ c, salvar }) {
       <Field label="Aviso no topo do site" hint="Ex.: Entregas até as 23h. Deixe vazio para não mostrar."><input value={f.aviso} onChange={mudar('aviso')} maxLength={200} /></Field>
       <label className="check"><input type="checkbox" checked={f.site_maior_idade} onChange={(e) => setF({ ...f, site_maior_idade: e.target.checked })} /> Site para maiores de 18 anos: perguntar a idade ao entrar (ex.: tabacaria)</label>
       <div><button type="submit" className="btn-primario">Salvar dados</button></div>
+    </form>
+  );
+}
+
+// Lei do e-commerce: nome empresarial, CNPJ e endereco no rodape do site; trocas e privacidade (texto padrao ou o seu).
+function DadosLegais({ c, salvar }) {
+  const e = c.empresa_site || {};
+  const [f, setF] = useState({ razao_social: c.razao_social, cnpj: c.cnpj, politica_trocas: c.politica_trocas, politica_privacidade: c.politica_privacidade });
+  const [vendo, setVendo] = useState(null); // 'trocas' | 'privacidade'
+  const mudar = (k) => (ev) => setF({ ...f, [k]: ev.target.value });
+  const TIT = { trocas: 'Trocas e devoluções', privacidade: 'Política de privacidade' };
+  const campo = (tipo) => (tipo === 'trocas' ? 'politica_trocas' : 'politica_privacidade');
+  return (
+    <form className="card form-stack" onSubmit={(ev) => { ev.preventDefault(); salvar(f, 'Dados da empresa e políticas salvos'); }}>
+      <h3 style={{ margin: 0 }}>Empresa e políticas (lei do e-commerce)</h3>
+      <p className="form-hint" style={{ margin: 0 }}>
+        A lei exige no site o nome empresarial, o CNPJ e o endereço, e as regras de troca (o cliente pode desistir em até 7 dias).
+        Em branco, usamos os dados da nota fiscal do estabelecimento e um texto padrão.
+      </p>
+      <div className="lv-legal-previa">
+        <span className="muted">No rodapé do site:</span>{' '}
+        {e.razao_social || e.documento
+          ? <b>{e.razao_social}{e.documento ? ` · ${e.tipo_documento} ${e.documento}` : ''}{e.endereco ? ` · ${e.endereco}` : ''}</b>
+          : <span className="texto-erro">falta a razão social e o CNPJ</span>}
+      </div>
+      <div className="form-grid">
+        <Field label="Razão social"><input value={f.razao_social} onChange={mudar('razao_social')} maxLength={120} placeholder={e.razao_social || 'Ex.: JA Conveniência LTDA'} /></Field>
+        <Field label="CNPJ (ou CPF)"><input value={f.cnpj} onChange={mudar('cnpj')} inputMode="numeric" maxLength={18} placeholder={e.documento || '00.000.000/0000-00'} /></Field>
+      </div>
+      {['trocas', 'privacidade'].map((tipo) => (
+        <Field key={tipo} label={TIT[tipo]} hint={f[campo(tipo)].trim() ? 'Texto seu. Apague tudo para voltar ao padrão.' : 'Em branco: o site mostra o texto padrão.'}>
+          <textarea rows={f[campo(tipo)].trim() ? 8 : 2} value={f[campo(tipo)]} onChange={mudar(campo(tipo))} maxLength={8000} placeholder="Texto padrão do GiroStock (clique em Ver o padrão)" />
+          <div className="botoes-linha" style={{ marginTop: 4 }}>
+            <button type="button" className="btn-link" onClick={() => setVendo(tipo)}>Ver o padrão</button>
+            {!f[campo(tipo)].trim() && <button type="button" className="btn-link" onClick={() => setF({ ...f, [campo(tipo)]: c.politicas_padrao[tipo] })}>Editar a partir do padrão</button>}
+          </div>
+        </Field>
+      ))}
+      <div><button type="submit" className="btn-primario">Salvar</button></div>
+      {vendo && (
+        <Modal titulo={`${TIT[vendo]} (texto padrão)`} onClose={() => setVendo(null)} largura="larga">
+          <div className="lv-politica-texto">{c.politicas_padrao[vendo]}</div>
+        </Modal>
+      )}
     </form>
   );
 }

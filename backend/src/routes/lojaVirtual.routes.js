@@ -12,6 +12,7 @@ const QRCode = require('qrcode');
 const pedidosSite = require('../services/pedidosSite');
 const frete = require('../services/frete');
 const fiscal = require('../services/fiscal');
+const lojaLegal = require('../services/lojaLegal');
 const grades = require('../services/grades');
 const raio = require('../services/raio');
 const geocodificacao = require('../services/geocodificacao');
@@ -51,6 +52,13 @@ async function configTela(l, base) {
     capa_id: l.capa_id, capa_url: l.capa_id ? lv.urlImagem(base, l.capa_id) : null,
     banners: (l.banners || []).map((b) => ({ ...b, url: lv.urlImagem(base, b.imagem_id) })),
     telefone: l.telefone, whatsapp: l.whatsapp, email: l.email, endereco: l.endereco, instagram: l.instagram, aviso: l.aviso,
+    // Lei do e-commerce: o que o lojista escreveu (vazio = automatico) e o que o site mostra
+    razao_social: l.razao_social || '', cnpj: l.cnpj || '', politica_trocas: l.politica_trocas || '', politica_privacidade: l.politica_privacidade || '',
+    empresa_site: await lojaLegal.empresaDaLoja(l, pool),
+    politicas_padrao: {
+      trocas: (await lojaLegal.politica({ ...l, politica_trocas: null }, 'trocas', pool)).texto,
+      privacidade: (await lojaLegal.politica({ ...l, politica_privacidade: null }, 'privacidade', pool)).texto,
+    },
     horarios: l.horarios || {}, aceita_retirada: l.aceita_retirada, aceita_entrega: l.aceita_entrega,
     pedido_minimo: n2(l.pedido_minimo), tempo_preparo_min: l.tempo_preparo_min, tempo_entrega_min: l.tempo_entrega_min,
     taxa_outros_bairros: l.taxa_outros_bairros === null ? null : n2(l.taxa_outros_bairros),
@@ -109,6 +117,7 @@ router.get('/loja-virtual', async (req, res) => {
   if ((pag.pix_online || pag.cartao_online) && !l.mp_access_token_cript) pendencias.push('conecte a conta do Mercado Pago para receber Pix/cartão pelo site');
   if (!pag.pix_online && !pag.cartao_online && !lv.formasNaEntrega(pag).length) pendencias.push('escolha ao menos uma forma de pagamento');
   if (!cardapio) pendencias.push(...frete.pendenciasEnvio(l));
+  if (!(await lojaLegal.empresaDaLoja(l, pool)).completo) pendencias.push('informe a razão social e o CNPJ da loja (Geral): a lei do e-commerce exige no site');
   res.json({ config: await configTela(l, baseUrl(req)), resumo: { ...resumo, vendido_mes: n2(resumo.vendido_mes) }, situacao, pendencias, locais });
 });
 
@@ -176,6 +185,15 @@ router.put('/loja-virtual', async (req, res) => {
       return Number(n.toFixed(2));
     }),
     site_maior_idade: v('site_maior_idade', (x) => !!x),
+    razao_social: v('razao_social', (x) => texto(x, 120) || null),
+    cnpj: v('cnpj', (x) => {
+      const d = String(x || '').replace(/\D/g, '');
+      if (!d) return null;
+      if (d.length === 14 ? !fiscal.cnpjValido(d) : d.length === 11 ? !fiscal.cpfValido(d) : true) throw new HttpError(400, 'CNPJ (ou CPF) inválido');
+      return d;
+    }),
+    politica_trocas: v('politica_trocas', (x) => lojaLegal.normalizarTextoLongo(x) || null),
+    politica_privacidade: v('politica_privacidade', (x) => lojaLegal.normalizarTextoLongo(x) || null),
     banners: JSON.stringify(banners), logo_id: logoId, capa_id: capaId,
     tema: JSON.stringify(b.tema === undefined ? lv.temaEfetivo(atual.tema, atual.tipo) : lv.normalizarTema(b.tema, atual.tema, atual.tipo)),
   };

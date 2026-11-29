@@ -15,6 +15,7 @@ import Pedido from './paginas/Pedido.jsx';
 import Pedidos from './paginas/Pedidos.jsx';
 import Conta from './paginas/Conta.jsx';
 import Perfil from './paginas/Perfil.jsx';
+import Politica from './paginas/Politica.jsx';
 import './estilos.css';
 
 // Cardapio digital = pagina unica; varejo continua com a pagina inicial por blocos.
@@ -41,6 +42,7 @@ createRoot(document.getElementById('raiz')).render(
             <Route path="pedidos/:id" element={<Pedido />} />
             <Route path="conta" element={<Conta />} />
             <Route path="perfil" element={<Perfil />} />
+            <Route path="politica/:tipo" element={<Politica />} />
             <Route path="*" element={<Raiz />} />
           </Route>
         </Routes>

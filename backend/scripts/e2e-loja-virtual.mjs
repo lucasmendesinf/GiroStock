@@ -911,6 +911,26 @@ check('cancelar o pedido cancela a NF-e na SEFAZ', canc3_25.s === 200 && canc3_2
 await api('PUT', '/loja-virtual/envio', { nfe: false }, A);
 check('NF-e desligada: o site não pede mais o CPF', (await loja('GET', '/loja')).j.entrega.transportadora.exige_cpf === false);
 
+console.log('\n# 26. Lei do e-commerce: empresa no rodape, trocas e privacidade');
+let pub26 = (await loja('GET', '/loja')).j;
+check('rodapé: razão social, CNPJ e endereço vêm da nota fiscal do estabelecimento', pub26.empresa && pub26.empresa.razao_social === 'JA CONVENIENCIA LTDA' && pub26.empresa.documento === '11.222.333/0001-81' && /Curitiba\/PR/.test(pub26.empresa.endereco || '') && pub26.empresa.completo, pub26.empresa);
+const tr26 = await loja('GET', '/politicas/trocas');
+check('trocas e devoluções: texto padrão com o direito de arrependimento e o contato da loja', tr26.s === 200 && tr26.j.padrao && /7 \(sete\) dias/.test(tr26.j.texto) && tr26.j.texto.includes('11999990000'), tr26.j);
+const pv26 = await loja('GET', '/politicas/privacidade');
+check('privacidade: texto padrão (LGPD) com a empresa responsável', pv26.s === 200 && /Lei Geral de Proteção de Dados/.test(pv26.j.texto) && pv26.j.texto.includes('JA CONVENIENCIA LTDA'), pv26.j);
+check('política inexistente -> 404', (await loja('GET', '/politicas/qualquer')).s === 404);
+check('CNPJ inválido -> 400', (await api('PUT', '/loja-virtual', { cnpj: '11.222.333/0001-82' }, A)).s === 400);
+const leg26 = await api('PUT', '/loja-virtual', { razao_social: 'Lanchonete JA Comércio LTDA', cnpj: '11.444.777/0001-61', politica_trocas: 'Trocas\n\n\n\nAceitamos   trocas em 7 dias.\n  Fale com a gente.  ' }, A);
+check('lojista escreve razão social, CNPJ e a política dele', leg26.s === 200 && leg26.j.cnpj === '11444777000161' && leg26.j.empresa_site.documento === '11.444.777/0001-61', leg26.j);
+const tr26b = (await loja('GET', '/politicas/trocas')).j;
+check('texto do lojista: quebras de linha mantidas, espaços limpos', !tr26b.padrao && tr26b.texto === 'Trocas\n\nAceitamos trocas em 7 dias.\nFale com a gente.', tr26b);
+check('site mostra os dados do lojista', (await loja('GET', '/loja')).j.empresa.razao_social === 'Lanchonete JA Comércio LTDA');
+await api('PUT', '/loja-virtual', { politica_trocas: '   ', razao_social: '', cnpj: '' }, A);
+check('apagar o texto volta ao padrão (e os dados à nota fiscal)', (await loja('GET', '/politicas/trocas')).j.padrao === true && (await loja('GET', '/loja')).j.empresa.documento === '11.222.333/0001-81');
+const cfg26 = (await api('GET', '/loja-virtual', null, A)).j;
+check('painel: textos padrão para ver/editar e sem a pendência da lei', /7 \(sete\) dias/.test(cfg26.config.politicas_padrao.trocas) && !cfg26.pendencias.some((x) => /razão social/.test(x)), cfg26.pendencias);
+check('página da política com título para o Google', /<title>Trocas e devoluções \| Lanchonete JA<\/title>/.test((await pag24('/loja/lanchoneteja/politica/trocas')).t));
+
 await prod.query(`DELETE FROM lv_lojas WHERE tenant_id = $1`, [outra]).catch(() => {});
 await prod.query(`DELETE FROM tenants WHERE id = $1`, [outra]).catch(() => {}); // pode ficar se houver auditoria
 

@@ -2171,3 +2171,5 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 /* Textos de situacao (ex.: NF-e do pedido do site) */
 .texto-ok { color: var(--ok); font-weight: 700; }
 .texto-erro { color: var(--err); }
+.lv-legal-previa { padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; font-size: 13px; }
+.lv-politica-texto { white-space: pre-line; line-height: 1.6; font-size: 14px; max-height: 60vh; overflow-y: auto; }

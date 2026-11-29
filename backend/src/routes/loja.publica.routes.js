@@ -12,6 +12,7 @@ const email = require('../services/email');
 const { criarPedido } = require('../services/pedidos');
 const pedidosSite = require('../services/pedidosSite');
 const emailsPedido = require('../services/emailsPedidoSite');
+const lojaLegal = require('../services/lojaLegal');
 const frete = require('../services/frete');
 const { usuarioSistema } = require('../integracoes/comum');
 const { inserirCliente } = require('./customers.routes');
@@ -137,6 +138,13 @@ router.get('/cardapio', async (req, res) => {
   res.vary('X-Loja-Subdominio');
   res.set('Cache-Control', 'public, max-age=10');
   res.json(await lv.cardapio(req.loja, baseUrl(req)));
+});
+
+// Politicas da loja (trocas e devolucoes; privacidade): o texto do lojista ou o padrao.
+router.get('/politicas/:tipo', async (req, res) => {
+  const p = await lojaLegal.politica(req.loja, req.params.tipo);
+  if (!p) throw new HttpError(404, 'página não encontrada');
+  res.json(p);
 });
 
 router.get('/categorias', async (req, res) => {

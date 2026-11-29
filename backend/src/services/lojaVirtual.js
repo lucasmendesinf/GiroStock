@@ -26,6 +26,7 @@ const geocodificacao = require('./geocodificacao');
 const frete = require('./frete');
 const meApi = require('../integracoes/melhorenvio');
 const emailsPedido = require('./emailsPedidoSite');
+const lojaLegal = require('./lojaLegal');
 
 const db = () => pool.producao;
 const FUSO = 'America/Sao_Paulo';
@@ -497,6 +498,8 @@ async function dadosPublicos(loja, base) {
     banners: (loja.banners || []).map((b) => ({ imagem: urlImagem(base, b.imagem_id), titulo: b.titulo || '', link: b.link || '' })),
     contato: { telefone: loja.telefone, whatsapp: loja.whatsapp, email: loja.email, endereco: loja.endereco, instagram: loja.instagram },
     aviso: loja.aviso,
+    // Lei do e-commerce: nome empresarial, CNPJ e endereco no rodape; politicas em /politica/trocas e /politica/privacidade
+    empresa: await lojaLegal.empresaDaLoja(loja),
     maior_idade: !!loja.site_maior_idade, // pergunta a idade ao entrar no site
     no_ar: !!loja.publicada,
     recebendo_pedidos: situacao.ok,

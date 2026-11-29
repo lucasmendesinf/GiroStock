@@ -263,6 +263,7 @@ export default function Finalizar() {
           {enviando ? 'Enviando…' : loja.tipo === 'cardapio' ? (metodo === 'pix' ? 'Pagar e finalizar' : 'Finalizar pedido') : metodo === 'pix' ? 'Fazer pedido e pagar com Pix' : 'Fazer pedido'}
         </button>
       )}
+      {loja.tipo !== 'cardapio' && <p className="dica centro">Você pode desistir da compra em até 7 dias após receber. Veja as <Link to="/politica/trocas">trocas e devoluções</Link> e a <Link to="/politica/privacidade">política de privacidade</Link>.</p>}
       <Link to="/carrinho" className="link centro">Voltar ao carrinho</Link>
     </section>
   );

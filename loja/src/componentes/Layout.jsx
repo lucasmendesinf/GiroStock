@@ -263,7 +263,16 @@ function Rodape({ loja }) {
           ))}
         </div>
       </div>
-      <p className="rodape-fim"><Link to="/perfil">Perfil da loja</Link> · {loja.retirada.aceita ? 'Retirada na loja' : ''}{loja.retirada.aceita && loja.entrega.aceita ? ' · ' : ''}{loja.entrega.aceita ? 'Entrega' : ''}</p>
+      <p className="rodape-fim">
+        <Link to="/perfil">Perfil da loja</Link> · <Link to="/politica/trocas">Trocas e devoluções</Link> · <Link to="/politica/privacidade">Privacidade</Link>
+      </p>
+      {/* Lei do e-commerce: nome empresarial, CNPJ e endereco visiveis */}
+      {loja.empresa && (loja.empresa.razao_social || loja.empresa.documento) && (
+        <p className="rodape-empresa">
+          {loja.empresa.razao_social}{loja.empresa.documento ? ` · ${loja.empresa.tipo_documento} ${loja.empresa.documento}` : ''}
+          {loja.empresa.endereco ? <><br />{loja.empresa.endereco}</> : null}
+        </p>
+      )}
     </footer>
   );
 }

@@ -11,6 +11,7 @@ const { registrarVenda } = require('./vendas');
 const email = require('./email');
 const frete = require('./frete');
 const me = require('../integracoes/melhorenvio');
+const fiscal = require('./fiscal');
 
 const n2 = (v) => Number(Number(v || 0).toFixed(2));
 const FUSO = 'America/Sao_Paulo';
@@ -63,7 +64,7 @@ const SELECT = `
   SELECT o.id, o.numero, o.status, o.tipo, o.endereco, o.taxa_entrega, o.desconto, o.observacao, o.cliente_nome, o.cliente_telefone,
          o.forma_pagamento_prevista, o.troco_para, o.pago, o.pagamento_online, o.pagamento_status, o.cupom_codigo, o.sale_id, o.location_id,
          o.transportadora, o.rastreio_codigo, o.rastreio_url, o.enviado_em, o.criado_em, o.finalizado_em, o.cancelado_em, o.motivo_cancelamento,
-         o.desconto_pix, o.maior_idade_declarada_em,
+         o.desconto_pix, o.maior_idade_declarada_em, o.nfe_falha,
          o.frete_servico_id, o.frete_servico_nome, o.frete_prazo_dias, o.frete_custo, o.frete_destino, o.frete_volumes, o.me_envio_id, o.me_status, o.me_etiqueta_em,
          a.email AS cliente_email, s.numero AS venda_numero,
          COALESCE((SELECT SUM(oi.subtotal) FROM order_items oi WHERE oi.order_id = o.id), 0) AS subtotal,
@@ -148,8 +149,16 @@ async function detalhe(pool, tenantId, id) {
     [o.id]
   )).rows[0];
   const r = resumo(o);
+  const nota = await fiscal.notaDoPedidoAtual(pool, tenantId, o.id);
+  const nfeLigada = !!((await pool.query(`SELECT nfe_envio FROM lv_lojas WHERE tenant_id = $1`, [tenantId])).rows[0] || {}).nfe_envio;
   return {
     ...r,
+    // NF-e de venda (pedido enviado por transportadora): sai ao marcar "Embalado" ou pelo botao
+    nfe: o.frete_servico_id && (nfeLigada || nota) ? {
+      ligada: nfeLigada,
+      nota: nota ? { id: nota.id, numero: nota.numero, serie: nota.serie, situacao: nota.situacao, motivo: nota.motivo, chave: nota.chave, teste: nota.teste, pendencia: nota.pendencia } : null,
+      falha: nota ? null : o.nfe_falha || null, // tentativa que nao chegou a gerar nota (o que corrigir)
+    } : null,
     endereco: o.tipo === 'entrega' ? o.endereco : null,
     observacao: o.observacao, cupom: o.cupom_codigo, motivo_cancelamento: o.motivo_cancelamento,
     itens: itens.map((i) => ({
@@ -230,6 +239,7 @@ async function avancar(pool, user, id, b = {}) {
     // Vira venda quando a mercadoria sai: pago no site ao enviar/retirar; a pagar, ao finalizar (recebido).
     if (!saleId && (para === 'finalizado' || (para === 'saiu_entrega' && pagoNoSite(o)))) {
       saleId = (await vender(client, user, o, b)).id;
+      await fiscal.vincularNotaDoPedido(client, o.id, saleId); // a NF-e do pedido passa a ser da venda
     }
     await client.query(
       `UPDATE orders SET status = $2, sale_id = $3, pago = CASE WHEN $3::uuid IS NOT NULL THEN true ELSE pago END, atualizado_em = now(),
@@ -252,9 +262,23 @@ async function avancar(pool, user, id, b = {}) {
   } finally {
     client.release();
   }
+  // Embalado (envio por transportadora) com a NF-e ligada: emite a nota (erro fica na nota, para corrigir e reenviar)
+  if (o.status !== 'pronto' && proxima(o) === 'pronto' && o.frete_servico_id) {
+    const nfe = ((await pool.query(`SELECT nfe_envio FROM lv_lojas WHERE tenant_id = $1`, [user.tenantId])).rows[0] || {}).nfe_envio;
+    if (nfe) {
+      try { await fiscal.emitirNFeDoPedido(user, o.id); } catch (err) { await registrarFalhaNFe(pool, user, o, err); }
+    }
+  }
   const atual = await detalhe(pool, user.tenantId, id);
   if (!user.modoTeste) avisarCliente(pool, user.tenantId, atual).catch((err) => console.error('loja virtual: e-mail do pedido', err.message));
   return atual;
+}
+
+// A NF-e nao saiu antes de ter numero (ex.: cliente sem CPF, produto sem NCM): fica no historico do pedido (auditoria)
+// e o painel mostra o botao "Emitir NF-e" com o motivo.
+async function registrarFalhaNFe(pool, user, o, err) {
+  await logAudit(pool, { tenantId: user.tenantId, usuarioId: user.id, acao: 'pedido_site_nfe_falha', recurso: 'orders', recursoId: o.id, detalhes: { numero: o.numero, motivo: err.message } });
+  await pool.query(`UPDATE orders SET nfe_falha = $2 WHERE id = $1`, [o.id, String(err.message).slice(0, 300)]).catch(() => {});
 }
 
 // Corrige transportadora/rastreio de pedido ja enviado.
@@ -294,6 +318,7 @@ async function avisarCliente(pool, tenantId, p, rastreioCorrigido = false) {
 async function cancelarTeste(pool, user, id, motivo) {
   const o = await carregar(pool, user.tenantId, id);
   if (['finalizado', 'cancelado'].includes(o.status) || o.sale_id) throw new HttpError(409, 'este pedido não pode mais ser cancelado');
+  await fiscal.cancelarNotaDoPedido(user, o.id, motivo);
   await pool.query(`UPDATE orders SET status = 'cancelado', cancelado_em = now(), motivo_cancelamento = $2, atualizado_em = now() WHERE id = $1`, [o.id, motivo]);
   await pool.query(`INSERT INTO order_status_log (order_id, de, para, usuario_id) VALUES ($1, $2, 'cancelado', $3)`, [o.id, o.status, user.id]);
 }
@@ -304,7 +329,13 @@ async function comprarEtiqueta(pool, user, loja, id, b = {}) {
   const o = await carregar(pool, user.tenantId, id);
   if (!['em_preparo', 'pronto'].includes(o.status)) throw new HttpError(409, 'compre a etiqueta depois de iniciar a separação (e antes de enviar)');
   if (o.pagamento_online && o.pagamento_status !== 'aprovado') throw new HttpError(409, 'aguardando o pagamento do cliente');
-  const r = await frete.comprarEtiqueta(pool, loja, o, { nfe: b.nfe });
+  let chave = b.nfe;
+  if (!chave && loja.nfe_envio) {
+    const nota = await fiscal.notaDoPedidoAtual(pool, user.tenantId, o.id);
+    if (!nota || nota.situacao !== 'autorizada') throw new HttpError(409, 'emita a NF-e do pedido antes de comprar a etiqueta (a chave da nota vai na etiqueta)');
+    chave = nota.chave;
+  }
+  const r = await frete.comprarEtiqueta(pool, loja, o, { nfe: chave });
   await pool.query(
     `UPDATE orders SET me_envio_id = $2, me_status = $3, me_etiqueta_em = now(), rastreio_codigo = COALESCE($4, rastreio_codigo), atualizado_em = now() WHERE id = $1`,
     [o.id, r.id, r.status || 'released', r.codigo || null]

@@ -36,7 +36,7 @@ export default function FormEndereco({ inicial, onSalvo, onCancelar }) {
     setBuscando(true);
     try {
       const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`).then((x) => x.json());
-      if (r && !r.erro) setF((x) => ({ ...x, cep, logradouro: r.logradouro || x.logradouro, bairro: r.bairro || x.bairro, cidade: r.localidade || x.cidade, uf: r.uf || x.uf }));
+      if (r && !r.erro) setF((x) => ({ ...x, cep, logradouro: r.logradouro || x.logradouro, bairro: r.bairro || x.bairro, cidade: r.localidade || x.cidade, uf: r.uf || x.uf, cod_municipio: r.ibge || undefined })); // ibge: codigo da cidade (vai na NF-e)
     } catch { /* sem internet ou ViaCEP fora: preenche a mao */ } finally { setBuscando(false); }
   }
   async function salvar(e) {

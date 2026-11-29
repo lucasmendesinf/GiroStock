@@ -2167,3 +2167,7 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .gc-atalho-t { font-weight: 800; font-size: 15px; }
 .gc-atalho-passos { margin: 4px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.4; }
 .gc-atalho .gc-acoes { margin-top: 4px; }
+
+/* Textos de situacao (ex.: NF-e do pedido do site) */
+.texto-ok { color: var(--ok); font-weight: 700; }
+.texto-erro { color: var(--err); }

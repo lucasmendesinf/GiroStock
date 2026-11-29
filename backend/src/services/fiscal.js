@@ -173,7 +173,8 @@ function configMotor(c, modelo = 65) {
     ...(pool.emTeste() || c.teste
       // Modo teste: nunca o certificado nem o CSC reais do cliente.
       ? { tpAmb: 2, csc: 'GIROSTOCKTESTE0000000000000000000000', cscId: '000001', certificado_teste: true, pfx_b64: null, senha: null }
-      : { csc: decifrar(hom ? c.csc_homolog_cript : c.csc_prod_cript), cscId: (hom ? c.csc_homolog_id : c.csc_prod_id) || '000001', pfx_b64: decifrar(c.cert_cript), senha: decifrar(c.cert_senha_cript) }),
+      // CSC: so a NFC-e usa (a NF-e modelo 55 sai sem ele)
+      : { csc: (hom ? c.csc_homolog_cript : c.csc_prod_cript) ? decifrar(hom ? c.csc_homolog_cript : c.csc_prod_cript) : '', cscId: (hom ? c.csc_homolog_id : c.csc_prod_id) || '000001', pfx_b64: decifrar(c.cert_cript), senha: decifrar(c.cert_senha_cript) }),
     respTec: process.env.FISCAL_RESP_TEC_CNPJ ? { CNPJ: digitos(process.env.FISCAL_RESP_TEC_CNPJ), xContato: process.env.FISCAL_RESP_TEC_CONTATO || 'Suporte', email: process.env.FISCAL_RESP_TEC_EMAIL || '', fone: process.env.FISCAL_RESP_TEC_FONE || '' } : null,
   };
 }
@@ -353,6 +354,8 @@ async function reenviar(user, id, { simular } = {}) {
     throw new HttpError(409, 'esta nota não precisa ser reenviada');
   }
   if (n.finalidade === 4) return transmitirDevolucao(user, id);
+  const ped = (await pool.query(`SELECT order_id FROM notas_fiscais WHERE id = $1`, [id])).rows[0];
+  if (n.modelo === 55 && ped && ped.order_id) return transmitirNFeDoPedido(user.tenantId, id, { simular });
   const c = await configDaLoja(pool, user.tenantId, n.location_id);
   const falta = pendencias(c);
   if (falta.length) throw new HttpError(400, falta.join('; '));
@@ -515,6 +518,188 @@ async function transmitirDevolucao(user, id, { simular } = {}) {
   return notaPorId(pool, user.tenantId, id);
 }
 
+// ---------- NF-e de venda (modelo 55) dos pedidos da loja online enviados por transportadora ----------
+// Emitida a partir do PEDIDO (antes de virar venda: a nota vai na caixa e a chave na etiqueta). Quando o pedido e enviado
+// e vira venda, a nota passa a apontar a venda tambem (vincularNotaDoPedido).
+// CFOP: dentro do estado, o do perfil fiscal; para outro estado (consumidor final, nao contribuinte), 6107 (producao
+// propria, 5101) ou 6108 (demais).
+const cfopInterestadual = (cfop) => (String(cfop) === '5101' ? '6107' : '6108');
+const T_PAG_SITE = { pix: '17', cartao: '03' };
+
+// O que falta para a NF-e (nao precisa de CSC, que e so da NFC-e).
+function pendenciasNFe(c) {
+  if (!c) return ['configure os dados fiscais da loja (Notas fiscais)'];
+  if (c.teste) return [];
+  const p = [];
+  if (!c.cert_cript) p.push('envie o certificado digital A1 (.pfx)');
+  else if (c.cert_validade && new Date(c.cert_validade) < new Date()) p.push('o certificado digital está vencido');
+  if (Number(c.crt) !== 1 && Number(c.crt) !== 2) p.push('a NF-e do GiroStock é só para empresas do Simples Nacional');
+  return p;
+}
+
+// Codigo IBGE da cidade pelo CEP (ViaCEP). null se nao achar.
+async function ibgeDoCep(cep) {
+  const d = digitos(cep);
+  if (d.length !== 8) return null;
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 6000);
+    const r = await fetch(`https://viacep.com.br/ws/${d}/json/`, { signal: ctl.signal }).finally(() => clearTimeout(t));
+    const j = await r.json();
+    return j && /^\d{7}$/.test(String(j.ibge || '')) ? String(j.ibge) : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+async function dadosDoPedido(db, tenantId, orderId) {
+  const o = (await db.query(
+    `SELECT o.*, a.cpf AS conta_cpf, a.email AS conta_email FROM orders o LEFT JOIN lv_contas a ON a.id = o.lv_conta_id
+     WHERE o.id = $1 AND o.tenant_id = $2`, [orderId, tenantId]
+  )).rows[0];
+  if (!o) throw new HttpError(404, 'pedido não encontrado');
+  const itens = (await db.query(
+    `SELECT oi.quantidade, oi.preco_unitario, oi.subtotal, p.id AS product_id, p.codigo_interno, p.barcode, COALESCE(lp.nome_site, p.nome) AS nome, p.unidade, p.ncm, p.cest,
+            COALESCE(pf.id, cf.id, df.id) AS perfil_id, COALESCE(pf.cfop, cf.cfop, df.cfop) AS cfop, COALESCE(pf.csosn, cf.csosn, df.csosn) AS csosn,
+            COALESCE(pf.origem, cf.origem, df.origem) AS origem, COALESCE(pf.cst_pis, cf.cst_pis, df.cst_pis) AS cst_pis,
+            COALESCE(pf.cst_cofins, cf.cst_cofins, df.cst_cofins) AS cst_cofins
+     FROM order_items oi JOIN products p ON p.id = oi.product_id LEFT JOIN lv_produtos lp ON lp.product_id = oi.product_id
+     LEFT JOIN perfis_fiscais pf ON pf.id = p.perfil_fiscal_id
+     LEFT JOIN categories c ON c.id = p.categoria_id LEFT JOIN perfis_fiscais cf ON cf.id = c.perfil_fiscal_id
+     LEFT JOIN perfis_fiscais df ON df.tenant_id = $2 AND df.padrao
+     WHERE oi.order_id = $1 ORDER BY oi.id`, [orderId, tenantId]
+  )).rows;
+  return { o, itens };
+}
+
+// Monta a nota do pedido (sem gastar numero se faltar algo).
+async function notaDoPedido(c, { o, itens }) {
+  if (!o.frete_servico_id) throw new HttpError(409, 'a NF-e de venda é para pedidos enviados por transportadora');
+  if (!itens.length) throw new HttpError(409, 'pedido sem itens');
+  const dest = o.frete_destino || {};
+  const doc = digitos(dest.documento || o.conta_cpf);
+  if (!(doc.length === 11 ? cpfValido(doc) : cnpjValido(doc))) throw new HttpError(422, 'o cliente não informou um CPF válido: peça o CPF e atualize no cadastro dele (Clientes do site)');
+  let codMun = digitos(dest.cod_municipio);
+  if (codMun.length !== 7) codMun = (await ibgeDoCep(dest.cep)) || '';
+  if (codMun.length !== 7) throw new HttpError(422, 'não foi possível achar o código IBGE da cidade do cliente pelo CEP: confira o CEP do endereço');
+  const uf = String(dest.uf || '').toUpperCase();
+  if (UF_DE_COD[codMun.slice(0, 2)] !== uf) throw new HttpError(422, `a cidade do cliente (código IBGE ${codMun}) não é do estado ${uf}: confira o endereço`);
+  const fora = uf !== String(c.uf).toUpperCase();
+  // reaproveita as validacoes e o rateio da NFC-e: desconto e frete repartidos nos itens (o total fecha com o do pedido)
+  const subtotal = n2(itens.reduce((t, i) => t + Number(i.subtotal), 0));
+  const frete = n2(o.taxa_entrega);
+  const total = n2(subtotal + frete - Number(o.desconto || 0));
+  const base = itensDaNota({ venda: { desconto: o.desconto, total: n2(subtotal - Number(o.desconto || 0)) }, itens });
+  let resto = Math.round(frete * 100);
+  const itensNota = base.map((it, k) => {
+    let parte = 0;
+    if (frete > 0) {
+      parte = k === base.length - 1 ? resto : Math.floor((Math.round(frete * 100) * it.total) / subtotal);
+      resto -= k === base.length - 1 ? 0 : parte;
+    }
+    return { ...it, outros: 0, frete: parte / 100, cfop: fora ? cfopInterestadual(it.cfop) : it.cfop };
+  });
+  const pacotes = Array.isArray(o.frete_volumes) ? o.frete_volumes : [];
+  const peso = n2(pacotes.reduce((t, p) => t + Number(p.peso || 0), 0));
+  return {
+    idDest: fora ? 2 : 1,
+    dest: {
+      nome: texto(dest.nome || o.cliente_nome, 60), cpf: doc.length === 11 ? doc : null, cnpj: doc.length === 14 ? doc : null,
+      email: dest.email || o.conta_email || null, fone: dest.telefone || o.cliente_telefone || null,
+      logradouro: texto(dest.logradouro, 60), numero: texto(dest.numero, 60), complemento: texto(dest.complemento, 60), bairro: texto(dest.bairro, 60),
+      municipio: texto(dest.cidade, 60), uf, cep: digitos(dest.cep), cod_municipio: codMun,
+    },
+    itens: itensNota,
+    transp: { nome: o.frete_servico_nome || null, volumes: Math.max(pacotes.length, 1), peso_kg: peso > 0 ? peso : null },
+    pagamentos: [{ tPag: T_PAG_SITE[o.pagamento_online] || '99', valor: total, xPag: T_PAG_SITE[o.pagamento_online] ? null : 'Pagamento online' }],
+    total,
+    infCpl: `Pedido nº ${o.numero} da loja online${o.frete_servico_nome ? ` - envio: ${o.frete_servico_nome}` : ''} - GiroStock`,
+  };
+}
+
+async function transmitirNFeDoPedido(tenantId, id, { simular } = {}) {
+  const n = (await pool.query(`SELECT * FROM notas_fiscais WHERE id = $1 AND tenant_id = $2 AND order_id IS NOT NULL AND modelo = 55`, [id, tenantId])).rows[0];
+  if (!n) throw new HttpError(404, 'nota não encontrada');
+  const c = await configDaLoja(pool, tenantId, n.location_id);
+  let r;
+  try {
+    const falta = pendenciasNFe(c);
+    if (falta.length) throw new HttpError(400, falta.join('; '));
+    const nota = await notaDoPedido(c, await dadosDoPedido(pool, tenantId, n.order_id));
+    r = await chamarMotor({
+      acao: 'venda55', config: configMotor({ ...c, ambiente: n.ambiente }, 55), ...(simular ? { simular } : {}),
+      nota: { serie: n.serie, numero: n.numero, cNF: String(Math.floor(10000000 + Math.random() * 89999999)), dhEmi: await agoraSP(pool), ...nota },
+    });
+  } catch (err) {
+    r = { situacao: 'erro', motivo: err.message };
+  }
+  if (r.situacao === 'sem_conexao') r = { ...r, situacao: 'erro', motivo: `Sem conexão com a SEFAZ: clique em Reenviar quando a conexão voltar (${r.motivo})` };
+  await gravarResultado(id, r);
+  return notaPorId(pool, tenantId, id);
+}
+
+// Emite (ou devolve a ja emitida / reenvia a rejeitada) a NF-e de um pedido da loja online. user: quem pediu.
+async function emitirNFeDoPedido(user, orderId, { simular } = {}) {
+  const existente = (await pool.query(
+    `SELECT id, situacao FROM notas_fiscais WHERE order_id = $1 AND tenant_id = $2 AND modelo = 55 AND finalidade = 1 AND situacao <> 'cancelada' ORDER BY emitida_em DESC LIMIT 1`,
+    [orderId, user.tenantId]
+  )).rows[0];
+  if (existente) {
+    if (['rejeitada', 'erro'].includes(existente.situacao)) return transmitirNFeDoPedido(user.tenantId, existente.id, { simular });
+    return notaPorId(pool, user.tenantId, existente.id);
+  }
+  const dados = await dadosDoPedido(pool, user.tenantId, orderId);
+  if (['cancelado'].includes(dados.o.status)) throw new HttpError(409, 'pedido cancelado não gera nota');
+  if (dados.o.pagamento_online && dados.o.pagamento_status !== 'aprovado') throw new HttpError(409, 'aguardando o pagamento do cliente');
+  const c = await configDaLoja(pool, user.tenantId, dados.o.location_id);
+  const falta = pendenciasNFe(c);
+  if (falta.length) throw new HttpError(400, `NF-e não configurada nesta loja: ${falta.join('; ')}`);
+  const nota = await notaDoPedido(c, dados); // valida CPF, cidade, NCM e perfil antes de gastar um numero
+  const numero = await reservarNumero(user.tenantId, c, 55, c.serie_nfe);
+  const { rows } = await pool.query(
+    `INSERT INTO notas_fiscais (tenant_id, location_id, sale_id, order_id, modelo, ambiente, cnpj, serie, numero, cpf, valor, emitida_por)
+     VALUES ($1, $2, $3, $4, 55, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+    [user.tenantId, dados.o.location_id, dados.o.sale_id || null, orderId, c.ambiente, c.cnpj, c.serie_nfe, numero, nota.dest.cpf, nota.total, user.id || null]
+  );
+  return transmitirNFeDoPedido(user.tenantId, rows[0].id, { simular });
+}
+
+// NF-e do pedido (a mais recente que nao foi cancelada; ou a cancelada, se so houver ela). null se nao tem.
+async function notaDoPedidoAtual(db, tenantId, orderId) {
+  const r = (await db.query(
+    `SELECT id FROM notas_fiscais WHERE order_id = $1 AND tenant_id = $2 AND modelo = 55 AND finalidade = 1
+     ORDER BY (situacao = 'cancelada'), emitida_em DESC LIMIT 1`, [orderId, tenantId]
+  )).rows[0];
+  return r ? notaPorId(db, tenantId, r.id) : null;
+}
+
+// Pedido virou venda: a nota passa a ser da venda tambem (aparece na venda, em Notas e nos relatorios).
+async function vincularNotaDoPedido(db, orderId, saleId) {
+  await db.query(`UPDATE notas_fiscais SET sale_id = $2 WHERE order_id = $1 AND modelo = 55 AND sale_id IS NULL`, [orderId, saleId]);
+}
+
+// Pedido cancelado: cancela a NF-e autorizada (no prazo da SEFAZ). Fora do prazo: fica marcada para devolucao.
+// Nota rejeitada/com erro nao tem valor (nada a fazer). Devolve { cancelada, devolucao } ou null.
+async function cancelarNotaDoPedido(user, orderId, motivo, { simular } = {}) {
+  const n = (await pool.query(
+    `SELECT id FROM notas_fiscais WHERE order_id = $1 AND tenant_id = $2 AND modelo = 55 AND finalidade = 1 AND situacao = 'autorizada' ORDER BY emitida_em DESC LIMIT 1`,
+    [orderId, user.tenantId]
+  )).rows[0];
+  if (!n) return null;
+  const just = texto(`Pedido da loja online cancelado: ${motivo || 'cancelado pela loja'}`, 255).padEnd(15, '.');
+  try {
+    await cancelar(user, n.id, just, { simular });
+    return { cancelada: true };
+  } catch (err) {
+    if (err.sefaz && err.sefaz.situacao === 'rejeitada') {
+      await pool.query(`UPDATE notas_fiscais SET pendencia = 'devolucao', pendencia_em = now(), pendencia_motivo = $2 WHERE id = $1`,
+        [n.id, texto(`Pedido cancelado; a SEFAZ recusou o cancelamento da NF-e: ${err.sefaz.motivo}`, 500)]);
+      return { devolucao: true, motivo: err.sefaz.motivo };
+    }
+    throw err;
+  }
+}
+
 // PDF do DANFE (NF-e modelo 55).
 async function danfePdf(tenantId, id) {
   const n = (await pool.query(`SELECT modelo, chave, xml, situacao FROM notas_fiscais WHERE id = $1 AND tenant_id = $2`, [id, tenantId])).rows[0];
@@ -547,4 +732,5 @@ function iniciarVarredura() {
 module.exports = {
   chamarMotor, cnpjValido, cpfValido, configDaLoja, publica, pendencias, salvarConfig, salvarCertificado, configMotor, emitirNFCe, reenviar, cancelar,
   transmitirContingencia, varrerContingencia, iniciarVarredura, notaPorId, notaParaCupom, cancelarNotaDaVenda, emitirDevolucao, danfePdf, SELECT_NOTA, MODOS, T_PAG,
+  emitirNFeDoPedido, notaDoPedidoAtual, vincularNotaDoPedido, cancelarNotaDoPedido, pendenciasNFe, ibgeDoCep, cfopInterestadual,
 };

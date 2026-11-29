@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import { tokenDoMasterComDoisFatores } from './e2e-2fa-helper.mjs';
@@ -828,6 +829,87 @@ await api('PUT', '/loja-virtual', { publicada: false }, A);
 check('loja fora do ar: sitemap 404, robots bloqueia tudo e página noindex', (await pag24(`${sub24}/sitemap.xml`)).s === 404 && /Disallow: \/\n/.test((await pag24(`${sub24}/robots.txt`)).t) && /noindex/.test((await pag24(`${sub24}/`)).t));
 await api('PUT', '/loja-virtual', { publicada: true }, A);
 check('sistema (fora da loja) não muda: a tela de login continua a do GiroStock', /<title>GiroStock<\/title>/.test((await pag24('/login')).t));
+
+console.log('\n# 25. NF-e de venda (modelo 55) nos pedidos enviados por transportadora');
+const r25_25 = await api('PUT', '/loja-virtual/envio', { nfe: true }, A);
+check('ligar a NF-e sem a nota fiscal configurada -> 422 explicando', r25_25.s === 422 && /NF-e/.test(r25_25.j.erro), r25_25);
+await api('PATCH', `/master/empresas/${empresa}`, { recursos: { loja_virtual: true, pedidos: true, nota_fiscal: true } }, MAS);
+const tmpNfe_25 = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-nfe-'));
+spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', `${tmpNfe_25}/k.pem`, '-out', `${tmpNfe_25}/c.pem`, '-days', '365', '-subj', '/C=BR/O=ICP-Brasil/CN=JA CONVENIENCIA LTDA:11222333000181']);
+spawnSync('openssl', ['pkcs12', '-export', '-inkey', `${tmpNfe_25}/k.pem`, '-in', `${tmpNfe_25}/c.pem`, '-out', `${tmpNfe_25}/t.pfx`, '-passout', 'pass:1234', '-certpbe', 'PBE-SHA1-3DES', '-keypbe', 'PBE-SHA1-3DES', '-macalg', 'sha1']);
+const cfgFiscal_25 = { cnpj: '11.222.333/0001-81', ie: '9012345678', razao_social: 'JA CONVENIENCIA LTDA', nome_fantasia: 'Lanchonete JA', logradouro: 'Rua Enette Dubard', numero: '229', bairro: 'Tatuquara', cod_municipio: '4106902', municipio: 'Curitiba', uf: 'PR', cep: '81470-075', telefone: '(41) 99520-9684', ambiente: 'homologacao', modo_pdv: 'perguntar' };
+check('nota fiscal do estabelecimento configurada', (await api('PUT', `/fiscal/lojas/${L.Lanchonete}`, cfgFiscal_25, A)).s === 200
+  && (await api('POST', `/fiscal/lojas/${L.Lanchonete}/certificado`, { pfx_b64: fs.readFileSync(`${tmpNfe_25}/t.pfx`).toString('base64'), senha: '1234' }, A)).s === 200);
+await api('POST', '/fiscal/perfis', { nome: 'Mercadoria (padrão)', cfop: '5102', csosn: '102', padrao: true }, A);
+await api('PUT', `/fiscal/produtos/${REFRI.id}`, { ncm: '22021000', cest: '0300700' }, A);
+await api('PUT', '/loja-virtual/envio/conta', { token: `token-simulado-e2e-${crypto.randomUUID()}`, sandbox: true }, A);
+const lig_25 = await api('PUT', '/loja-virtual/envio', { nfe: true, ativo: true, remetente: REMET, servicos: [1, 2, 3], gratis_acima: null }, A);
+check('NF-e ligada (sem CSC: a NF-e não usa)', lig_25.s === 200 && lig_25.j.nfe === true, lig_25);
+check('site sabe que o envio pede o CPF', (await loja('GET', '/loja')).j.entrega.transportadora.exige_cpf === true);
+await api('POST', '/stock-movements', { product_id: REFRI.id, tipo: 'entrada', quantidade: 20, location_destino_id: L.Lanchonete, motivo: 'e2e nfe' }, A);
+
+const cadN_25 = await loja('POST', '/conta/cadastro', { nome: 'Rita Nogueira', email: `rita.${Date.now()}@teste.com`, telefone: `119${String(Date.now()).slice(-8)}`, senha: 'Senha1234' }, null, IP());
+const TN_25 = cadN_25.j.token;
+const endRJ_25 = (await loja('POST', '/conta/enderecos', { rotulo: 'Casa', cep: '20040-002', logradouro: 'Rua do Ouvidor', numero: '50', bairro: 'Centro', cidade: 'Rio de Janeiro', uf: 'RJ', cod_municipio: '3304557' }, TN_25)).j;
+check('endereço guarda o código IBGE da cidade', endRJ_25.cod_municipio === '3304557', endRJ_25);
+const pedN_25 = (b) => loja('POST', '/pedidos', { itens: [{ product_id: REFRI.id, quantidade: 2 }], tipo: 'entrega', endereco_id: endRJ_25.id, frete_servico: 1, pagamento: { metodo: 'pix' }, ...b }, TN_25, IP());
+const semCpf_25 = await pedN_25({});
+check('envio com NF-e sem CPF -> 422 pedindo o CPF', semCpf_25.s === 422 && /CPF/.test(semCpf_25.j.erro), semCpf_25);
+check('CPF inválido -> 422', (await pedN_25({ cpf: '111.111.111-11' })).s === 422);
+const n1_25 = await pedN_25({ cpf: '529.982.247-25' });
+check('com CPF: pedido entra e o CPF fica na conta', n1_25.s === 201 && (await loja('GET', '/conta', null, TN_25)).j.cpf === '52998224725', n1_25);
+const pagarN_25 = async (id) => { const m = (await sim('GET', '/_sim/pagamentos')).j.find((x) => x.external_reference === id); await sim('POST', `/_sim/pagamentos/${m.id}/aprovar`); await ate(async () => ((await api('GET', `/loja-virtual/pedidos/${id}`, null, A)).j.situacao === 'a_preparar' ? true : null)); };
+await pagarN_25(n1_25.j.id);
+await avancar(n1_25.j.id, { para: 'em_preparo' });
+const emb_25 = await avancar(n1_25.j.id, { para: 'pronto' });
+const nota1_25 = emb_25.j.nfe && emb_25.j.nfe.nota;
+check('ao marcar "Embalado" a NF-e sai sozinha (autorizada, teste)', emb_25.s === 200 && nota1_25 && nota1_25.situacao === 'autorizada' && nota1_25.teste && nota1_25.chave.length === 44, emb_25.j.nfe);
+const nf1_25 = (await prod.query(`SELECT * FROM notas_fiscais WHERE id = $1`, [nota1_25.id])).rows[0];
+const totalN1_25 = Number((await api('GET', `/loja-virtual/pedidos/${n1_25.j.id}`, null, A)).j.total);
+const tag_25 = (t) => (nf1_25.xml.match(new RegExp(`<${t}>([^<]*)</${t}>`)) || [])[1];
+check('NF-e modelo 55 do pedido, com o CPF do cliente', nf1_25.modelo === 55 && nf1_25.order_id === n1_25.j.id && nf1_25.cpf === '52998224725' && tag_25('mod') === '55' && tag_25('CPF') === '52998224725', { modelo: nf1_25.modelo, cpf: nf1_25.cpf });
+check('venda pela internet, outro estado: indPres 2, idDest 2, CFOP 6108', tag_25('indPres') === '2' && tag_25('idDest') === '2' && tag_25('CFOP') === '6108' && tag_25('indIntermed') === '0', { indPres: tag_25('indPres'), idDest: tag_25('idDest'), cfop: tag_25('CFOP') });
+check('destinatário com endereço e código IBGE (Rio de Janeiro)', tag_25('cMun').length === 7 && nf1_25.xml.includes('<cMun>3304557</cMun>') && nf1_25.xml.includes('<UF>RJ</UF>'));
+check('frete destacado (CIF) e a transportadora; total da nota = total do pedido', igual(tag_25('vFrete'), Number(emb_25.j.taxa_entrega)) && tag_25('modFrete') === '0' && /<transporta><xNome>/.test(nf1_25.xml) && igual(tag_25('vNF'), totalN1_25), { vFrete: tag_25('vFrete'), vNF: tag_25('vNF'), totalN1_25 });
+check('emitir de novo devolve a mesma nota (não gasta outro número)', (await api('POST', `/loja-virtual/pedidos/${n1_25.j.id}/nfe`, {}, A)).j.nfe.nota.numero === nota1_25.numero);
+const danfe_25 = await fetch(`${B}/api/fiscal/notas/${nota1_25.id}/danfe`, { headers: { authorization: `Bearer ${A}` } });
+check('DANFE em PDF', danfe_25.status === 200 && (await danfe_25.arrayBuffer()).byteLength > 1000 && /pdf/.test(danfe_25.headers.get('content-type') || ''));
+const et_25 = await api('POST', `/loja-virtual/pedidos/${n1_25.j.id}/etiqueta`, {}, A);
+const envioSim_25 = (await mesim('GET', '/_sim/envios')).j.slice(-1)[0];
+check('etiqueta comprada com a chave da NF-e (sem declaração de conteúdo)', et_25.s === 200 && envioSim_25.options.invoice && envioSim_25.options.invoice.key === nota1_25.chave && envioSim_25.options.non_commercial === false, envioSim_25.options);
+const env1_25 = await avancar(n1_25.j.id, { para: 'saiu_entrega' });
+const nfVenda_25 = (await prod.query(`SELECT sale_id FROM notas_fiscais WHERE id = $1`, [nota1_25.id])).rows[0];
+check('pedido enviado vira venda e a NF-e fica ligada à venda', env1_25.s === 200 && nfVenda_25.sale_id && nfVenda_25.sale_id === (await prod.query(`SELECT sale_id FROM orders WHERE id = $1`, [n1_25.j.id])).rows[0].sale_id, nfVenda_25);
+check('a nota aparece em Notas fiscais', (await api('GET', '/fiscal/notas', null, A)).j.some((x) => x.id === nota1_25.id));
+
+// produto sem NCM: a nota nao sai (nem gasta numero) e o pedido mostra o motivo; corrigido, sai pelo botao
+const P2_25 = bAzul;
+await api('POST', '/stock-movements', { product_id: P2_25.id, tipo: 'entrada', quantidade: 5, location_destino_id: L.Lanchonete, motivo: 'e2e nfe' }, A);
+const n2_25 = await loja('POST', '/pedidos', { itens: [{ product_id: P2_25.id, quantidade: 1 }], tipo: 'entrega', endereco_id: endRJ_25.id, frete_servico: 1, pagamento: { metodo: 'pix' } }, TN_25, IP());
+await pagarN_25(n2_25.j.id);
+await avancar(n2_25.j.id, { para: 'em_preparo' });
+const emb2_25 = await avancar(n2_25.j.id, { para: 'pronto' });
+check('produto sem NCM: pedido fica embalado, sem nota, com o motivo', emb2_25.s === 200 && emb2_25.j.situacao === 'aguardando_envio' && !emb2_25.j.nfe.nota && /NCM/.test(emb2_25.j.nfe.falha || ''), emb2_25.j.nfe);
+check('etiqueta sem a NF-e autorizada -> 409', (await api('POST', `/loja-virtual/pedidos/${n2_25.j.id}/etiqueta`, {}, A)).s === 409);
+await api('PUT', `/fiscal/produtos/${P2_25.id}`, { ncm: '65050090' }, A);
+const rej_25 = await api('POST', `/loja-virtual/pedidos/${n2_25.j.id}/nfe`, { simular: 'rejeitar' }, A);
+check('SEFAZ rejeita: a nota fica rejeitada com o motivo', rej_25.s === 200 && rej_25.j.nfe.nota.situacao === 'rejeitada' && /Rejeicao/.test(rej_25.j.nfe.nota.motivo), rej_25.j.nfe);
+const reenv_25 = await api('POST', `/loja-virtual/pedidos/${n2_25.j.id}/nfe`, {}, A);
+check('reenviar: autorizada com o MESMO número', reenv_25.j.nfe.nota.situacao === 'autorizada' && reenv_25.j.nfe.nota.numero === rej_25.j.nfe.nota.numero, reenv_25.j.nfe);
+
+// mesmo estado (PR): CFOP do perfil; cancelar o pedido cancela a NF-e e estorna
+const endPR_25 = (await loja('POST', '/conta/enderecos', { rotulo: 'Trabalho', cep: '80010-000', logradouro: 'Rua XV de Novembro', numero: '100', bairro: 'Centro', cidade: 'Curitiba', uf: 'PR', cod_municipio: '4106902' }, TN_25)).j;
+const n3_25 = await loja('POST', '/pedidos', { itens: [{ product_id: REFRI.id, quantidade: 1 }], tipo: 'entrega', endereco_id: endPR_25.id, frete_servico: 1, pagamento: { metodo: 'pix' } }, TN_25, IP());
+check('CPF já na conta: não pede de novo', n3_25.s === 201, n3_25);
+await pagarN_25(n3_25.j.id);
+await avancar(n3_25.j.id, { para: 'em_preparo' });
+const emb3_25 = await avancar(n3_25.j.id, { para: 'pronto' });
+const xml3_25 = (await prod.query(`SELECT xml FROM notas_fiscais WHERE id = $1`, [emb3_25.j.nfe.nota.id])).rows[0].xml;
+check('mesmo estado da loja: idDest 1 e o CFOP do perfil (5102)', /<idDest>1<\/idDest>/.test(xml3_25) && /<CFOP>5102<\/CFOP>/.test(xml3_25));
+const canc3_25 = await api('POST', `/loja-virtual/pedidos/${n3_25.j.id}/cancelar`, { motivo: 'cliente desistiu da compra' }, A);
+check('cancelar o pedido cancela a NF-e na SEFAZ', canc3_25.s === 200 && canc3_25.j.situacao === 'cancelado' && canc3_25.j.nfe.nota.situacao === 'cancelada', canc3_25.j.nfe);
+await api('PUT', '/loja-virtual/envio', { nfe: false }, A);
+check('NF-e desligada: o site não pede mais o CPF', (await loja('GET', '/loja')).j.entrega.transportadora.exige_cpf === false);
 
 await prod.query(`DELETE FROM lv_lojas WHERE tenant_id = $1`, [outra]).catch(() => {});
 await prod.query(`DELETE FROM tenants WHERE id = $1`, [outra]).catch(() => {}); // pode ficar se houver auditoria

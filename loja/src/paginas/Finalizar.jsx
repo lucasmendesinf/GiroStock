@@ -18,8 +18,20 @@ const EXPLICA_ENTREGA = {
 };
 
 // Checkout: retirada ou entrega (endereco), forma de pagamento, observacao e resumo com os valores do servidor.
+const soDigitosCpf = (v) => String(v || '').replace(/\D/g, '');
+function cpfValido(v) {
+  const d = soDigitosCpf(v);
+  if (d.length !== 11 || /^(\d)\1+$/.test(d)) return false;
+  for (const n of [9, 10]) {
+    const s = d.slice(0, n).split('').reduce((t, x, i) => t + Number(x) * (n + 1 - i), 0);
+    if (((s * 10) % 11) % 10 !== Number(d[n])) return false;
+  }
+  return true;
+}
+
 export default function Finalizar() {
   const { loja, conta, carrinho, esvaziar, carregarLoja, avisar } = useLoja();
+  const [cpf, setCpf] = useState('');
   const navegar = useNavigate();
   const pag = loja.pagamentos;
   const [tipo, setTipo] = useState(() => {
@@ -100,7 +112,10 @@ export default function Finalizar() {
   const enderecoSel = enderecos && enderecos.find((e) => e.id === enderecoId);
   const trocoNum = metodo === 'na_entrega' && formaEntrega === 'dinheiro' && troco.trim() ? parseValor(troco) : null;
   const trocoInvalido = trocoNum !== null && previa && !(trocoNum >= previa.total);
-  const podePedir = previa && previa.pode_finalizar && !semEndereco && metodo && !enviando && !trocoInvalido && (!previa.maior_idade || maiorIdade);
+  // NF-e de venda: o envio por transportadora pede o CPF (uma vez; depois fica na conta)
+  const pedeCpf = !!(transp && transp.exige_cpf && servicoAtual && !(conta && conta.cpf));
+  const cpfOk = !pedeCpf || cpfValido(cpf);
+  const podePedir = previa && previa.pode_finalizar && !semEndereco && metodo && !enviando && !trocoInvalido && (!previa.maior_idade || maiorIdade) && cpfOk;
 
   async function pedir(cartao) {
     setErro(null);
@@ -110,7 +125,7 @@ export default function Finalizar() {
       const pagamento = metodo === 'na_entrega'
         ? { quando: 'entrega', forma: formaEntrega, troco_para: formaEntrega === 'dinheiro' && troco.trim() ? parseValor(troco) : undefined }
         : { quando: 'online', forma: metodo === 'pix' ? 'pix' : 'cartao_credito', cartao };
-      const p = await api.post('/pedidos', { itens: itensParaApi(carrinho), tipo, endereco_id: tipo === 'entrega' ? enderecoId : undefined, entrega: modoRaio && tipo === 'entrega' && pinoCliente ? { lat: pinoCliente.lat, lng: pinoCliente.lng, origem: 'pino' } : undefined, frete_servico: servico, cupom, observacao: obs.trim() || undefined, pagamento, maior_idade: previa && previa.maior_idade ? maiorIdade : undefined });
+      const p = await api.post('/pedidos', { itens: itensParaApi(carrinho), tipo, endereco_id: tipo === 'entrega' ? enderecoId : undefined, entrega: modoRaio && tipo === 'entrega' && pinoCliente ? { lat: pinoCliente.lat, lng: pinoCliente.lng, origem: 'pino' } : undefined, frete_servico: servico, cupom, observacao: obs.trim() || undefined, pagamento, maior_idade: previa && previa.maior_idade ? maiorIdade : undefined, cpf: pedeCpf ? soDigitosCpf(cpf) : undefined });
       esvaziar();
       try { sessionStorage.removeItem('lv_cupom'); } catch { /* */ }
       navegar(`/pedidos/${p.id}`, { replace: true });
@@ -208,6 +223,14 @@ export default function Finalizar() {
           </div>
         )}
       </div>
+
+      {pedeCpf && (
+        <label className="campo">
+          <span>CPF (vai na nota fiscal do envio)</span>
+          <input value={cpf} onChange={(e) => setCpf(e.target.value)} inputMode="numeric" autoComplete="off" placeholder="000.000.000-00" />
+          {cpf.trim() && !cpfOk && <small className="erro-texto">CPF inválido.</small>}
+        </label>
+      )}
 
       <label className="campo"><span>Observação para a loja (opcional)</span><textarea rows={2} value={obs} onChange={(e) => setObs(e.target.value)} maxLength={250} /></label>
 

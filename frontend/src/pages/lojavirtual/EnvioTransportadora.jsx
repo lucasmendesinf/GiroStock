@@ -15,7 +15,7 @@ export default function EnvioTransportadora({ config, onMudou }) {
   const [conexao, setConexao] = useState({ token: '', sandbox: false });
   const [conta, setConta] = useState(null); // { servicos, saldo }
   const [f, setF] = useState(() => ({
-    ativo: e.ativo, servicos: e.servicos, declaracao: e.declaracao,
+    ativo: e.ativo, servicos: e.servicos, declaracao: e.declaracao, nfe: !!e.nfe,
     dias_extra: String(e.dias_extra), acrescimo: valor(e.acrescimo), gratis_acima: valor(e.gratis_acima),
     remetente: { nome: '', telefone: '', email: '', documento: '', cep: '', logradouro: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '', ...e.remetente },
     padrao: { peso_kg: valor(e.padrao.peso_kg), altura_cm: valor(e.padrao.altura_cm), largura_cm: valor(e.padrao.largura_cm), comprimento_cm: valor(e.padrao.comprimento_cm) },
@@ -56,7 +56,7 @@ export default function EnvioTransportadora({ config, onMudou }) {
     setSalvando(true);
     try {
       await api.put('/loja-virtual/envio', {
-        ativo: f.ativo, servicos: f.servicos, declaracao: f.declaracao,
+        ativo: f.ativo, servicos: f.servicos, declaracao: f.declaracao, nfe: f.nfe,
         dias_extra: Number(f.dias_extra) || 0, acrescimo: parseNumero(f.acrescimo) || 0, gratis_acima: f.gratis_acima.trim() ? parseNumero(f.gratis_acima) : null,
         remetente: { ...f.remetente, cep: soDigitos(f.remetente.cep), documento: soDigitos(f.remetente.documento), telefone: soDigitos(f.remetente.telefone) },
         padrao: Object.fromEntries(Object.entries(f.padrao).map(([k, v]) => [k, parseNumero(v)])),
@@ -146,7 +146,9 @@ export default function EnvioTransportadora({ config, onMudou }) {
             <Field label="Acréscimo no frete (R$)" hint="Embalagem, manuseio"><input inputMode="decimal" value={f.acrescimo} onChange={(ev) => setF({ ...f, acrescimo: ev.target.value })} placeholder="0,00" /></Field>
             <Field label="Frete grátis a partir de (R$)" hint="Vale para o frete mais barato"><input inputMode="decimal" value={f.gratis_acima} onChange={(ev) => setF({ ...f, gratis_acima: ev.target.value })} placeholder="sem frete grátis" /></Field>
           </div>
-          <label className="check"><input type="checkbox" checked={f.declaracao} onChange={(ev) => setF({ ...f, declaracao: ev.target.checked })} /> Enviar com declaração de conteúdo (sem NF-e). Desmarcado: a chave da NF-e é pedida ao comprar a etiqueta.</label>
+          <label className="check"><input type="checkbox" checked={f.nfe} onChange={(ev) => setF({ ...f, nfe: ev.target.checked })} /> <b>Emitir NF-e de venda</b> nos pedidos enviados por transportadora</label>
+          <p className="form-hint" style={{ margin: '-4px 0 4px 26px' }}>A nota sai sozinha ao marcar o pedido como "Embalado" (ou pelo botão no pedido) e a chave vai direto na etiqueta. O cliente informa o CPF no site. Usa o certificado e a série de NF-e da nota fiscal do estabelecimento (Simples Nacional).</p>
+          {!f.nfe && <label className="check"><input type="checkbox" checked={f.declaracao} onChange={(ev) => setF({ ...f, declaracao: ev.target.checked })} /> Enviar com declaração de conteúdo (sem NF-e). Desmarcado: a chave da NF-e é pedida ao comprar a etiqueta.</label>}
 
           <h4 style={{ margin: '8px 0 0' }}>Embalagem padrão</h4>
           <p className="form-hint" style={{ margin: 0 }}>Usada para os produtos sem peso e medidas (cadastre em Produtos no site para um frete mais exato).</p>

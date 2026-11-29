@@ -95,6 +95,45 @@ export default function PedidosSite({ config, onMudou }) {
   );
 }
 
+const SIT_NOTA = { processando: 'enviando…', autorizada: 'autorizada', rejeitada: 'rejeitada pela SEFAZ', erro: 'não enviada', cancelada: 'cancelada', contingencia: 'aguardando a SEFAZ' };
+async function abrirDanfe(nota, toast) {
+  const janela = window.open('', '_blank');
+  try {
+    const res = await fetch(`/api/fiscal/notas/${nota.id}/danfe`, { headers: { Authorization: `Bearer ${localStorage.getItem('girostock_token')}` } });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).erro || 'DANFE indisponível');
+    const url = URL.createObjectURL(await res.blob());
+    if (janela) janela.location = url; else window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (err) { if (janela) janela.close(); toast.erro(err); }
+}
+// NF-e de venda do pedido (envio por transportadora): situacao, DANFE e emitir/reenviar.
+function NotaDoPedido({ p, salvando, onEmitir }) {
+  const toast = useToast();
+  const n = p.nfe.nota;
+  const podeEmitir = p.situacao !== 'cancelado' && p.situacao !== 'aguardando_pagamento' && (!n || ['rejeitada', 'erro'].includes(n.situacao));
+  return (
+    <div className="lv-etiqueta">
+      <div style={{ flex: 1, minWidth: 200 }}>
+        <div className="field-label">Nota fiscal (NF-e)</div>
+        {n ? (
+          <>
+            <b>NF-e nº {n.numero}</b> · série {n.serie} · <span className={n.situacao === 'autorizada' ? 'texto-ok' : ['rejeitada', 'erro'].includes(n.situacao) ? 'texto-erro' : ''}>{SIT_NOTA[n.situacao] || n.situacao}</span>{n.teste ? ' · teste, sem valor fiscal' : ''}
+            {['rejeitada', 'erro'].includes(n.situacao) && n.motivo && <div className="celula-sub texto-erro">{n.motivo}</div>}
+            {n.pendencia === 'devolucao' && <div className="celula-sub">Precisa de NF-e de devolução (veja em Notas fiscais).</div>}
+            {n.situacao === 'autorizada' && <div className="celula-sub">A chave vai na etiqueta. Imprima o DANFE e coloque na caixa.</div>}
+          </>
+        ) : p.nfe.falha ? (
+          <div className="celula-sub texto-erro">Não emitida: {p.nfe.falha}</div>
+        ) : (
+          <div className="celula-sub">Sai sozinha ao marcar o pedido como "Embalado".</div>
+        )}
+      </div>
+      {n && ['autorizada', 'cancelada'].includes(n.situacao) && <button type="button" onClick={() => abrirDanfe(n, toast)}>Ver DANFE</button>}
+      {podeEmitir && <button type="button" className="btn-primario" onClick={onEmitir} disabled={salvando}>{n ? 'Reenviar NF-e' : 'Emitir NF-e'}</button>}
+    </div>
+  );
+}
+
 function DetalhePedido({ id, config, onClose, onMudou }) {
   const toast = useToast();
   const [p, setP] = useState(null);
@@ -113,7 +152,7 @@ function DetalhePedido({ id, config, onClose, onMudou }) {
   }
   const etiqueta = p.frete && p.frete.etiqueta;
   function comprarEtiqueta() {
-    if (config && config.envio && !config.envio.declaracao && nfe === null) return setNfe('');
+    if (config && config.envio && !config.envio.nfe && !config.envio.declaracao && nfe === null) return setNfe('');
     return executar(() => api.post(`/loja-virtual/pedidos/${p.id}/etiqueta`, { nfe: nfe || undefined }), 'Etiqueta comprada: imprima e cole na embalagem');
   }
   async function imprimirEtiqueta() {
@@ -176,6 +215,8 @@ function DetalhePedido({ id, config, onClose, onMudou }) {
           </Field>
         )}
         {precisaForma && <p className="form-hint" style={{ margin: 0 }}>O pagamento é recebido na {p.tipo === 'entrega' ? 'entrega' : 'retirada'}: a venda entra no caixa aberto da loja.</p>}
+
+        {p.nfe && <NotaDoPedido p={p} salvando={salvando} onEmitir={() => executar(() => api.post(`/loja-virtual/pedidos/${p.id}/nfe`), 'NF-e enviada à SEFAZ')} />}
 
         {p.frete && (
           <div className="lv-etiqueta">

@@ -118,6 +118,8 @@ function validarCpf(v) {
   return c;
 }
 
+const validoCpf = (v) => { try { return !!validarCpf(v); } catch (err) { return false; } };
+
 // Cliente do sistema (tela Clientes) pelo telefone: vincula ao existente ou cadastra.
 async function clienteDoSistema(client, tenantId, nome, telefone, aceita) {
   const ex = await client.query(`SELECT id FROM customers WHERE tenant_id = $1 AND telefone = $2`, [tenantId, telefone]);
@@ -464,6 +466,9 @@ function dadosEndereco(b, atual = {}) {
   if (!e.numero) throw new HttpError(400, 'informe o número (ou "s/n")');
   if (e.bairro.length < 2) throw new HttpError(400, 'informe o bairro');
   if (e.cep && e.cep.length !== 8) throw new HttpError(400, 'CEP inválido');
+  // codigo IBGE da cidade (vem do CEP no site; a NF-e exige). CEP trocado sem codigo novo: limpa
+  const cod = b.cod_municipio === undefined ? (e.cep === (atual.cep || '') ? atual.cod_municipio || null : null) : digitos(b.cod_municipio);
+  e.cod_municipio = cod && cod.length === 7 ? cod : null;
   return e;
 }
 // Coordenadas do endereco salvo: o pino marcado pelo cliente (validado) ou a geocodificacao do servidor (so no modo raio).
@@ -497,9 +502,9 @@ router.post('/conta/enderecos', comConta, async (req, res) => {
   if (padrao) await db().query(`UPDATE lv_enderecos SET padrao = false WHERE conta_id = $1`, [req.conta.id]);
   const co = await coordenadasDoEndereco(req.loja, e, req.body || {}, null);
   const { rows } = await db().query(
-    `INSERT INTO lv_enderecos (conta_id, rotulo, cep, logradouro, numero, complemento, bairro, cidade, uf, referencia, padrao, lat, lng, coord_origem)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
-    [req.conta.id, e.rotulo, e.cep, e.logradouro, e.numero, e.complemento, e.bairro, e.cidade, e.uf, e.referencia, padrao, co.lat, co.lng, co.coord_origem]
+    `INSERT INTO lv_enderecos (conta_id, rotulo, cep, logradouro, numero, complemento, bairro, cidade, uf, referencia, padrao, lat, lng, coord_origem, cod_municipio)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
+    [req.conta.id, e.rotulo, e.cep, e.logradouro, e.numero, e.complemento, e.bairro, e.cidade, e.uf, e.referencia, padrao, co.lat, co.lng, co.coord_origem, e.cod_municipio]
   );
   res.status(201).json(rows[0]);
 });
@@ -518,8 +523,8 @@ router.put('/conta/enderecos/:id', comConta, async (req, res) => {
   if ((req.body || {}).padrao === true) await db().query(`UPDATE lv_enderecos SET padrao = false WHERE conta_id = $1`, [req.conta.id]);
   const { rows } = await db().query(
     `UPDATE lv_enderecos SET rotulo = $2, cep = $3, logradouro = $4, numero = $5, complemento = $6, bairro = $7, cidade = $8, uf = $9, referencia = $10,
-            padrao = CASE WHEN $11 THEN true ELSE padrao END, lat = $12, lng = $13, coord_origem = $14 WHERE id = $1 RETURNING *`,
-    [atual.id, e.rotulo, e.cep, e.logradouro, e.numero, e.complemento, e.bairro, e.cidade, e.uf, e.referencia, (req.body || {}).padrao === true, co.lat, co.lng, co.coord_origem]
+            padrao = CASE WHEN $11 THEN true ELSE padrao END, lat = $12, lng = $13, coord_origem = $14, cod_municipio = $15 WHERE id = $1 RETURNING *`,
+    [atual.id, e.rotulo, e.cep, e.logradouro, e.numero, e.complemento, e.bairro, e.cidade, e.uf, e.referencia, (req.body || {}).padrao === true, co.lat, co.lng, co.coord_origem, e.cod_municipio]
   );
   res.json(rows[0]);
 });
@@ -687,6 +692,13 @@ router.post('/pedidos', comConta, limitar('lv-pedido', 30, 10 * 60 * 1000), asyn
     if (c.maior_idade && b.maior_idade !== true) throw new HttpError(422, 'há produto para maiores de 18 anos: confirme que você tem 18 anos ou mais');
     const descontoPix = c.pix && c.pix.aplicado ? c.pix.desconto : 0;
     if (metodo === 'na_entrega' && c.entrega.servico) throw new HttpError(422, 'envio por transportadora: pague pelo site (Pix ou cartão)');
+    // NF-e de venda ligada: o envio por transportadora precisa do CPF do cliente (vai na nota). Informado agora, fica na conta.
+    if (c.entrega.servico && loja.nfe_envio && !validoCpf(conta.cpf)) {
+      const novo = digitos(b.cpf);
+      if (!validoCpf(novo)) throw new HttpError(422, 'informe seu CPF: ele vai na nota fiscal do envio');
+      await client.query(`UPDATE lv_contas SET cpf = $2 WHERE id = $1`, [conta.id, novo]);
+      conta.cpf = novo;
+    }
     let troco = null;
     if (formaEntrega === 'dinheiro' && pag.troco_para !== undefined && pag.troco_para !== null && pag.troco_para !== '') {
       troco = lv.n2(pag.troco_para);
@@ -731,7 +743,7 @@ router.post('/pedidos', comConta, limitar('lv-pedido', 30, 10 * 60 * 1000), asyn
       const destino = {
         nome: conta.nome, telefone: conta.telefone, email: conta.email, documento: conta.cpf || null,
         cep: endereco.cep, logradouro: endereco.logradouro, numero: endereco.numero, complemento: endereco.complemento,
-        bairro: endereco.bairro, cidade: endereco.cidade, uf: endereco.uf,
+        bairro: endereco.bairro, cidade: endereco.cidade, uf: endereco.uf, cod_municipio: endereco.cod_municipio || null,
       };
       await client.query(
         `UPDATE orders SET frete_servico_id = $2, frete_servico_nome = $3, frete_prazo_dias = $4, frete_custo = $5, frete_cep = $6, frete_volumes = $7, frete_destino = $8 WHERE id = $1`,

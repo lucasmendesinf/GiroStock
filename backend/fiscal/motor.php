@@ -10,6 +10,7 @@
  *   cancelar    evento de cancelamento (chave, protocolo, justificativa de 15+ letras)
  *   status      consulta se o servico da SEFAZ esta no ar
  *   certificado le o certificado A1 (.pfx + senha): titular, CNPJ e validade (nao precisa do resto da configuracao)
+ *   venda55     NF-e (modelo 55) de venda de um pedido da loja online enviado por transportadora
  *   devolucao   NF-e (modelo 55) de entrada, finalidade 4, devolvendo os itens de uma nota autorizada (xml_original)
  *   danfe       PDF do DANFE (NF-e) a partir do XML autorizado
  *
@@ -321,6 +322,198 @@ function enviar(Tools $tools, array $c, string $xml, string $chave, bool $simula
     return ['ok' => false, 'situacao' => 'rejeitada', 'cStat' => $cStat, 'motivo' => $motivo, 'chave' => $chave, 'xml' => $xml];
 }
 
+// NF-e de VENDA (modelo 55, saida) de um pedido da loja online enviado por transportadora: venda pela internet
+// (indPres 2, sem intermediador: site proprio), consumidor final com CPF e endereco, frete destacado nos itens (CIF) e a
+// transportadora/volumes. idDest 1 = mesmo estado, 2 = outro estado (o CFOP 6xxx ja vem do Node). Simples Nacional (CSOSN).
+// Devolve [xml assinado, chave].
+function montarVenda55(Tools $tools, array $c, array $n): array
+{
+    $hom = (int) $c['tpAmb'] === 2;
+    $mk = new Make();
+    $inf = new stdClass();
+    $inf->versao = '4.00';
+    $inf->Id = null;
+    $inf->pk_nItem = null;
+    $mk->taginfNFe($inf);
+
+    $ide = new stdClass();
+    $ide->cUF = (int) $c['cUF'];
+    $ide->cNF = str_pad((string) $n['cNF'], 8, '0', STR_PAD_LEFT);
+    $ide->natOp = 'VENDA DE MERCADORIA';
+    $ide->mod = 55;
+    $ide->serie = (int) $n['serie'];
+    $ide->nNF = (int) $n['numero'];
+    $ide->dhEmi = $n['dhEmi'];
+    $ide->dhSaiEnt = $n['dhEmi'];
+    $ide->tpNF = 1;                                   // saida
+    $ide->idDest = (int) ($n['idDest'] ?? 1);
+    $ide->cMunFG = $c['endereco']['cMun'];
+    $ide->tpImp = 1;                                  // DANFE retrato
+    $ide->tpEmis = 1;
+    $ide->cDV = 0;
+    $ide->tpAmb = (int) $c['tpAmb'];
+    $ide->finNFe = 1;
+    $ide->indFinal = 1;                               // consumidor final
+    $ide->indPres = 2;                                // operacao pela internet
+    $ide->indIntermed = 0;                            // site proprio (sem marketplace)
+    $ide->procEmi = 0;
+    $ide->verProc = 'GiroStock 1.0';
+    $mk->tagide($ide);
+
+    $em = new stdClass();
+    $em->xNome = textoNota($c['razao'], 60);
+    $em->xFant = textoNota($c['fantasia'] ?: $c['razao'], 60);
+    $em->IE = preg_replace('/\D/', '', $c['ie']);
+    $em->CRT = (int) $c['crt'];
+    $em->CNPJ = $c['cnpj'];
+    $mk->tagemit($em);
+    $e = $c['endereco'];
+    $end = new stdClass();
+    $end->xLgr = textoNota($e['xLgr'], 60);
+    $end->nro = textoNota($e['nro'], 60);
+    $end->xCpl = !empty($e['xCpl']) ? textoNota($e['xCpl'], 60) : null;
+    $end->xBairro = textoNota($e['xBairro'], 60);
+    $end->cMun = $e['cMun'];
+    $end->xMun = textoNota($e['xMun'], 60);
+    $end->UF = $c['uf'];
+    $end->CEP = preg_replace('/\D/', '', $e['CEP']);
+    $end->cPais = '1058';
+    $end->xPais = 'BRASIL';
+    $end->fone = !empty($e['fone']) ? preg_replace('/\D/', '', $e['fone']) : null;
+    $mk->tagenderEmit($end);
+
+    $dd = $n['dest'];
+    $d = new stdClass();
+    $d->xNome = $hom ? HOMOLOG_DEST : textoNota($dd['nome'], 60);
+    if (!empty($dd['cpf'])) $d->CPF = preg_replace('/\D/', '', $dd['cpf']);
+    else $d->CNPJ = preg_replace('/\D/', '', $dd['cnpj']);
+    $d->indIEDest = 9;                                // nao contribuinte
+    $d->email = !empty($dd['email']) ? textoNota($dd['email'], 60) : null;
+    $mk->tagdest($d);
+    $ed = new stdClass();
+    $ed->xLgr = textoNota($dd['logradouro'], 60);
+    $ed->nro = textoNota($dd['numero'] ?: 'S/N', 60);
+    $ed->xCpl = !empty($dd['complemento']) ? textoNota($dd['complemento'], 60) : null;
+    $ed->xBairro = textoNota($dd['bairro'], 60);
+    $ed->cMun = preg_replace('/\D/', '', $dd['cod_municipio']);
+    $ed->xMun = textoNota($dd['municipio'], 60);
+    $ed->UF = strtoupper($dd['uf']);
+    $ed->CEP = preg_replace('/\D/', '', $dd['cep']);
+    $ed->cPais = '1058';
+    $ed->xPais = 'BRASIL';
+    $ed->fone = !empty($dd['fone']) ? substr(preg_replace('/\D/', '', $dd['fone']), 0, 14) : null;
+    $mk->tagenderDest($ed);
+
+    foreach ($n['itens'] as $i => $it) {
+        $item = $i + 1;
+        $p = new stdClass();
+        $p->item = $item;
+        $p->cProd = textoNota($it['codigo'], 60);
+        $ean = preg_replace('/\D/', '', (string) ($it['ean'] ?? ''));
+        $p->cEAN = (strlen($ean) >= 8 && $ean[0] !== '2') ? $ean : 'SEM GTIN';
+        $p->cEANTrib = $p->cEAN;
+        $p->xProd = ($hom && $item === 1) ? HOMOLOG_ITEM : textoNota($it['nome'], 120);
+        $p->NCM = preg_replace('/\D/', '', $it['ncm']);
+        $p->CFOP = $it['cfop'];
+        $p->uCom = textoNota($it['unidade'], 6);
+        $p->qCom = num($it['qtd'], 4);
+        $p->vUnCom = num($it['valor_unit'], 10);
+        $p->vProd = num($it['total']);
+        $p->uTrib = $p->uCom;
+        $p->qTrib = $p->qCom;
+        $p->vUnTrib = $p->vUnCom;
+        $p->vDesc = (float) ($it['desconto'] ?? 0) > 0 ? num($it['desconto']) : null;
+        $p->vFrete = (float) ($it['frete'] ?? 0) > 0 ? num($it['frete']) : null;
+        $p->vOutro = (float) ($it['outros'] ?? 0) > 0 ? num($it['outros']) : null;
+        $p->vSeg = null;
+        $p->indTot = 1;
+        $mk->tagprod($p);
+        if (!empty($it['cest'])) {
+            $ce = new stdClass();
+            $ce->item = $item;
+            $ce->CEST = preg_replace('/\D/', '', $it['cest']);
+            $mk->tagCEST($ce);
+        }
+        $imp = new stdClass();
+        $imp->item = $item;
+        $imp->vTotTrib = null;
+        $mk->tagimposto($imp);
+        $ic = new stdClass();
+        $ic->item = $item;
+        $ic->orig = (int) ($it['orig'] ?? 0);
+        $ic->CSOSN = $it['csosn'];
+        $mk->tagICMSSN($ic);
+        $pis = new stdClass();
+        $pis->item = $item;
+        $pis->CST = $it['cst_pis'] ?? '49';
+        $pis->vBC = '0.00';
+        $pis->pPIS = '0.0000';
+        $pis->vPIS = '0.00';
+        $mk->tagPIS($pis);
+        $cof = new stdClass();
+        $cof->item = $item;
+        $cof->CST = $it['cst_cofins'] ?? '49';
+        $cof->vBC = '0.00';
+        $cof->pCOFINS = '0.0000';
+        $cof->vCOFINS = '0.00';
+        $mk->tagCOFINS($cof);
+    }
+
+    // Frete por conta do remetente (CIF): a loja contrata a transportadora e cobra o frete do cliente na nota.
+    $t = $n['transp'] ?? [];
+    $tr = new stdClass();
+    $tr->modFrete = 0;
+    $mk->tagtransp($tr);
+    if (!empty($t['nome'])) {
+        $tp = new stdClass();
+        $tp->xNome = textoNota($t['nome'], 60);
+        $mk->tagtransporta($tp);
+    }
+    if (!empty($t['volumes'])) {
+        $vol = new stdClass();
+        $vol->item = 1;
+        $vol->qVol = (int) $t['volumes'];
+        $vol->esp = 'CAIXA';
+        $vol->pesoB = !empty($t['peso_kg']) ? num($t['peso_kg'], 3) : null;
+        $vol->pesoL = $vol->pesoB;
+        $mk->tagvol($vol);
+    }
+
+    $pag = new stdClass();
+    $pag->vTroco = null;
+    $mk->tagpag($pag);
+    foreach ($n['pagamentos'] as $pg) {
+        $dp = new stdClass();
+        $dp->indPag = 0;
+        $dp->tPag = $pg['tPag'];
+        $dp->xPag = !empty($pg['xPag']) ? textoNota($pg['xPag'], 60) : null;
+        $dp->vPag = num($pg['valor']);
+        if (in_array($pg['tPag'], ['03', '04', '17'], true)) $dp->tpIntegra = 2;
+        $mk->tagdetPag($dp);
+    }
+
+    $ad = new stdClass();
+    $ad->infAdFisco = null;
+    $ad->infCpl = !empty($n['infCpl']) ? textoNota($n['infCpl'], 2000) : null;
+    $mk->taginfAdic($ad);
+    if (!empty($c['respTec']['CNPJ'])) {
+        $rt = new stdClass();
+        $rt->CNPJ = $c['respTec']['CNPJ'];
+        $rt->xContato = textoNota($c['respTec']['xContato'] ?? 'Suporte', 60);
+        $rt->email = $c['respTec']['email'] ?? 'suporte@calutec.com.br';
+        $rt->fone = preg_replace('/\D/', '', $c['respTec']['fone'] ?? '');
+        $mk->taginfRespTec($rt);
+    }
+    try {
+        $xml = $mk->getXML();
+    } catch (\Throwable $t) {
+        $erros = $mk->getErrors();
+        throw new RuntimeException('dados da NF-e incompletos: ' . ($erros ? implode('; ', $erros) : $t->getMessage()));
+    }
+    $chave = $mk->getChave();
+    return [$tools->signNFe($xml), $chave];
+}
+
 // CFOP de entrada da devolucao a partir do CFOP da venda (5405/5403 com ST -> 1411; demais -> 1202).
 function cfopDevolucao(string $cfop): string
 {
@@ -559,6 +752,11 @@ try {
             responder(['ok' => true, 'situacao' => 'contingencia', 'cStat' => null, 'motivo' => 'Emitida em contingência offline: será enviada à SEFAZ assim que houver conexão', 'chave' => $chave, 'xml' => $xml, 'qrcode' => $qr, 'url_consulta' => $urlChave]);
         }
         responder(enviar($tools, $c, $xml, $chave, $simulador, $simular, ['qrcode' => $qr, 'url_consulta' => $urlChave]));
+    }
+
+    if ($acao === 'venda55') {
+        [$xml, $chave] = montarVenda55($tools, $c, $entrada['nota'] ?? []);
+        responder(enviar($tools, $c, $xml, $chave, $simulador, $simular));
     }
 
     if ($acao === 'devolucao') {

@@ -511,6 +511,7 @@ async function dadosPublicos(loja, base) {
       transportadora: frete.envioDisponivel(loja) ? {
         gratis_acima: loja.envio_gratis_acima === null ? null : n2(loja.envio_gratis_acima),
         cidade_entrega_local: loja.aceita_entrega ? (loja.envio_remetente || {}).cidade || null : null,
+        exige_cpf: !!loja.nfe_envio, // NF-e de venda: o envio pede o CPF do cliente
       } : null,
       tempo_estimado_min: loja.tempo_preparo_min + loja.tempo_entrega_min,
       modo: modoRaio ? 'raio' : 'bairro',
@@ -1050,6 +1051,13 @@ async function cancelarPedido(loja, orderId, motivo, opcoes = {}) {
   if (!atual) throw new HttpError(404, 'pedido não encontrado');
   if (['finalizado', 'cancelado'].includes(atual.status)) throw new HttpError(409, 'este pedido já foi encerrado');
   if (atual.sale_id) throw new HttpError(409, 'o pedido já foi enviado e virou venda: para devolver, cancele a venda e estorne o pagamento');
+  // NF-e de venda do pedido: cancela antes do estorno (sem conexao com a SEFAZ, o pedido nao cancela ainda; fora do
+  // prazo, a nota fica na lista "Precisam de devolucao")
+  try {
+    await require('./fiscal').cancelarNotaDoPedido({ tenantId: loja.tenant_id, id: opcoes.usuarioId || null }, orderId, motivo);
+  } catch (err) {
+    throw new HttpError(502, `não foi possível cancelar a NF-e do pedido agora: ${err.message}`);
+  }
   let estornado = false;
   if (atual.pagamento_status === 'aprovado') {
     try {

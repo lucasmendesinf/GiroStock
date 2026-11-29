@@ -11,6 +11,7 @@ const mp = require('../integracoes/mercadopago');
 const QRCode = require('qrcode');
 const pedidosSite = require('../services/pedidosSite');
 const frete = require('../services/frete');
+const fiscal = require('../services/fiscal');
 const grades = require('../services/grades');
 const raio = require('../services/raio');
 const geocodificacao = require('../services/geocodificacao');
@@ -64,6 +65,7 @@ async function configTela(l, base) {
       ativo: !!l.envio_ativo, disponivel: frete.envioDisponivel(l), servicos: l.envio_servicos || [], remetente: l.envio_remetente || {},
       dias_extra: l.envio_dias_extra, acrescimo: n2(l.envio_acrescimo), gratis_acima: l.envio_gratis_acima === null ? null : n2(l.envio_gratis_acima),
       declaracao: !!l.envio_declaracao, padrao: l.envio_padrao, pendencias: frete.pendenciasEnvio(l),
+      nfe: !!l.nfe_envio, // NF-e de venda (modelo 55) nos pedidos enviados por transportadora
     },
   };
 }
@@ -907,6 +909,13 @@ router.put('/loja-virtual/envio', async (req, res) => {
   const gratis = b.gratis_acima === undefined ? l.envio_gratis_acima : valorOuNulo(b.gratis_acima, 'frete grátis a partir de', { min: 0.01 });
   const declaracao = b.declaracao === undefined ? l.envio_declaracao : !!b.declaracao;
   const ativo = b.ativo === undefined ? l.envio_ativo : !!b.ativo;
+  const nfe = b.nfe === undefined ? !!l.nfe_envio : !!b.nfe;
+  if (nfe && !l.nfe_envio) {
+    // so liga com a nota fiscal do estabelecimento pronta para NF-e (certificado; Simples Nacional)
+    if (!l.location_id) throw new HttpError(422, 'escolha o estabelecimento da loja (Visão geral) antes de ligar a NF-e');
+    const falta = fiscal.pendenciasNFe(await fiscal.configDaLoja(pool, t, l.location_id));
+    if (falta.length) throw new HttpError(422, `para emitir NF-e: ${falta.join('; ')} (Lojas & PDVs › Nota fiscal)`);
+  }
   if (ativo) {
     if (lv.fluxoDaLoja(l) === 'cardapio') throw new HttpError(409, 'loja do tipo cardápio: a entrega é só pelos bairros');
     if (!l.me_token_cript) throw new HttpError(422, 'conecte a conta do Melhor Envio antes de ligar o envio');
@@ -914,10 +923,10 @@ router.put('/loja-virtual/envio', async (req, res) => {
   }
   const { rows } = await pool.query(
     `UPDATE lv_lojas SET envio_ativo = $2, envio_servicos = $3, envio_remetente = $4, envio_dias_extra = $5, envio_acrescimo = $6, envio_gratis_acima = $7,
-            envio_declaracao = $8, envio_padrao = $9, atualizado_em = now() WHERE id = $1 RETURNING *`,
-    [l.id, ativo, servicos, JSON.stringify(remetente), dias, acrescimo, gratis, declaracao, JSON.stringify(padrao)]
+            envio_declaracao = $8, envio_padrao = $9, nfe_envio = $10, atualizado_em = now() WHERE id = $1 RETURNING *`,
+    [l.id, ativo, servicos, JSON.stringify(remetente), dias, acrescimo, gratis, declaracao, JSON.stringify(padrao), nfe]
   );
-  await logAudit(pool, { tenantId: t, usuarioId: req.user.id, acao: 'loja_envio_config', recurso: 'lv_lojas', recursoId: l.id, detalhes: { ativo, servicos } });
+  await logAudit(pool, { tenantId: t, usuarioId: req.user.id, acao: 'loja_envio_config', recurso: 'lv_lojas', recursoId: l.id, detalhes: { ativo, servicos, nfe } });
   res.json((await configTela(rows[0], baseUrl(req))).envio);
 });
 // Simular a cotacao (painel): um pacote com a embalagem padrao ate um CEP.
@@ -947,6 +956,14 @@ router.put('/loja-virtual/pedidos/:id/rastreio', async (req, res) => {
 router.post('/loja-virtual/pedidos/:id/etiqueta', async (req, res) => {
   if (req.user.modoTeste) throw new HttpError(409, 'no modo teste não se compra etiqueta');
   res.json(await pedidosSite.comprarEtiqueta(pool, req.user, await lojaDaEmpresa(pool, req.user.tenantId), req.params.id, req.body || {}));
+});
+// NF-e de venda do pedido: emite (ou reenvia a rejeitada). Normalmente sai sozinha ao marcar "Embalado".
+router.post('/loja-virtual/pedidos/:id/nfe', async (req, res) => {
+  const o = await pedidosSite.carregar(pool, req.user.tenantId, req.params.id);
+  const b = req.body || {};
+  // "simular" (rejeitar / sem_conexao) so com o simulador do motor ligado (testes)
+  await fiscal.emitirNFeDoPedido(req.user, o.id, { simular: process.env.FISCAL_SIMULADOR === '1' && b.simular ? String(b.simular) : undefined });
+  res.json(await pedidosSite.detalhe(pool, req.user.tenantId, o.id));
 });
 router.get('/loja-virtual/pedidos/:id/etiqueta', async (req, res) => {
   res.json({ url: await pedidosSite.linkEtiqueta(pool, req.user, await lojaDaEmpresa(pool, req.user.tenantId), req.params.id) });

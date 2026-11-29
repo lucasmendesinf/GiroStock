@@ -25,6 +25,13 @@ export default function Produto() {
       if (x.grade) setSelId(x.grade.selecionada || (x.grade.variacoes.find((v) => v.disponivel) || x.grade.variacoes[0]).id);
     }).catch(setErro);
   }, [id]);
+  // titulo da aba/Google: "Produto | Loja" (o servidor ja manda assim na primeira carga; aqui vale ao navegar no site)
+  useEffect(() => {
+    if (!p || !loja || !loja.nome) return undefined;
+    const antes = document.title;
+    document.title = `${p.nome} | ${loja.nome}`;
+    return () => { document.title = antes; };
+  }, [p, loja]);
   if (erro) return <p className="vazio">Produto não encontrado. <Link to="/produtos">Ver produtos</Link></p>;
   if (!p) return <div className="carregando" aria-label="Carregando" />;
 

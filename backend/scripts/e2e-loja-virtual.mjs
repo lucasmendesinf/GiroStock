@@ -784,6 +784,51 @@ const avulsosB = (await api('GET', '/products', null, A)).j.filter((p) => [bPret
 check('desfazer a grade: os produtos voltam a ser avulsos', desf.s === 200 && desf.j.produtos === 3 && avulsosB.every((p) => !p.grade_id) && (await api('GET', `/grades/${cv.j.id}`, null, A)).s === 404, desf.j);
 check('desfeita: no site cada um aparece separado, com a propria foto', (await loja('GET', `/produtos/${bPreto.id}`)).j.imagens[0].includes(fotoPreto.id) && !(await loja('GET', `/produtos/${bPreto.id}`)).j.grade);
 
+console.log('\n# 24. E-mails de confirmacao (loja online) e pagina para o Google/WhatsApp');
+const emailsDe = (para, desde) => fs.readdirSync(dirEmails).map((f) => JSON.parse(fs.readFileSync(path.join(dirEmails, f), 'utf8')))
+  .filter((m) => m.para === para && new Date(m.em) >= desde);
+await api('POST', '/stock-movements', { product_id: REFRI.id, tipo: 'entrada', quantidade: 10, location_destino_id: L.Lanchonete, motivo: 'e2e e-mails' }, A);
+await api('PUT', '/loja-virtual', { pausada: false, pedido_minimo: 0, horarios: {}, publicada: true }, A);
+const t24 = new Date(Date.now() - 1000);
+const p24a = (await loja('POST', '/pedidos', { itens: [{ product_id: REFRI.id, quantidade: 1 }], tipo: 'retirada', pagamento: { metodo: 'pix' } }, TJ, IP())).j;
+const recebido = await ate(async () => emailsDe('joao@teste.com', t24).find((m) => m.assunto.includes(`nº ${p24a.numero}`)));
+check('Pix: e-mail "Recebemos seu pedido: aguardando o pagamento" com o resumo e o link do pedido',
+  recebido && /aguardando o pagamento/.test(recebido.assunto) && recebido.texto.includes('Refrigerante') && /Total: R\$/.test(recebido.texto) && recebido.texto.includes(`/pedidos/${p24a.id}`) && /<html>/.test(recebido.html), recebido);
+const mpE1 = (await sim('GET', '/_sim/pagamentos')).j.find((x) => x.external_reference === p24a.id);
+await sim('POST', `/_sim/pagamentos/${mpE1.id}/aprovar`);
+const aprovado = await ate(async () => emailsDe('joao@teste.com', t24).find((m) => m.assunto.startsWith('Pagamento aprovado') && m.assunto.includes(`nº ${p24a.numero}`)));
+check('Pix pago: e-mail "Pagamento aprovado: pedido confirmado" (retirada: avisa quando ficar pronto)', aprovado && /pronto para retirada/.test(aprovado.texto), aprovado);
+await sim('POST', `/_sim/pagamentos/${mpE1.id}/aprovar`).catch(() => {});
+await new Promise((r) => setTimeout(r, 800));
+check('aviso repetido do Mercado Pago não manda o e-mail de novo', emailsDe('joao@teste.com', t24).filter((m) => m.assunto.startsWith('Pagamento aprovado') && m.assunto.includes(`nº ${p24a.numero}`)).length === 1);
+const p24b = (await loja('POST', '/pedidos', { itens: [{ product_id: REFRI.id, quantidade: 1 }], tipo: 'retirada', pagamento: { metodo: 'na_entrega', forma: 'dinheiro' } }, TJ, IP())).j;
+const recebido2 = await ate(async () => emailsDe('joao@teste.com', t24).find((m) => m.assunto === `Recebemos seu pedido nº ${p24b.numero}`));
+check('pagar na retirada: e-mail "Recebemos seu pedido" com a forma de pagamento', recebido2 && /pagamento é na retirada \(dinheiro/.test(recebido2.texto), recebido2);
+await api('POST', `/loja-virtual/pedidos/${p24b.id}/cancelar`, { motivo: 'e2e' }, A).catch(() => {});
+
+const pag24 = async (r, h = {}) => { const x = await fetch(`${B}${r}`, { headers: h }); return { s: x.status, t: await x.text(), tipo: x.headers.get('content-type') || '' }; };
+const sub24 = '/loja/lanchoneteja';
+const ini = await pag24(`${sub24}/`);
+check('inicio: titulo com o nome da loja, descrição e prévia (og:title) e link canônico', ini.s === 200 && /<title>Lanchonete JA<\/title>/.test(ini.t) && /property="og:title" content="Lanchonete JA"/.test(ini.t) && /rel="canonical" href="http:\/\/localhost:3000\/loja\/lanchoneteja\/"/.test(ini.t) && !/noindex/.test(ini.t), ini.t.slice(0, 900));
+const pg24 = await pag24(`${sub24}/produto/${REFRI.id}`);
+check('produto: "Nome | Loja", preço e disponibilidade na prévia', /<title>[^<]*Refrigerante[^<]* \| Lanchonete JA<\/title>/.test(pg24.t) && /og:type" content="product"/.test(pg24.t) && /product:price:amount" content="\d+\.\d{2}"/.test(pg24.t), pg24.t.slice(0, 1200));
+check('produto com foto: a foto vai na prévia do WhatsApp (og:image)', /og:image" content="http:\/\/localhost:3000\/api\/loja\/v1\/imagens\/[0-9a-f-]{36}"/.test((await pag24(`${sub24}/produto/${bPreto.id}`)).t));
+check('título com caractere especial não quebra a página (escapado)', !/<title>[^<]*<script/i.test(pg24.t));
+check('carrinho/conta: fora do Google (noindex)', /name="robots" content="noindex"/.test((await pag24(`${sub24}/carrinho`)).t) && /noindex/.test((await pag24(`${sub24}/conta`)).t));
+check('produto inexistente: noindex', /noindex/.test((await pag24(`${sub24}/produto/00000000-0000-0000-0000-000000000000`)).t));
+check('pré-visualização da loja: noindex', /noindex/.test((await pag24('/loja-previa/lanchoneteja/')).t));
+const sm = await pag24(`${sub24}/sitemap.xml`);
+check('sitemap.xml com início, produtos e cada produto publicado', sm.s === 200 && /xml/.test(sm.tipo) && sm.t.includes('<urlset') && sm.t.includes(`${sub24}/produto/${REFRI.id}`) && sm.t.includes(`<loc>http://localhost:3000${sub24}/</loc>`), sm.t.slice(0, 600));
+const rb = await pag24(`${sub24}/robots.txt`);
+check('robots.txt aponta o sitemap e esconde carrinho/conta', rb.s === 200 && rb.t.includes(`Sitemap: http://localhost:3000${sub24}/sitemap.xml`) && rb.t.includes(`Disallow: ${sub24}/carrinho`), rb.t);
+// fetch nao deixa trocar o Host: pedido HTTP direto, como chega de um dominio proprio
+const porHost = (r, host) => new Promise((ok, falha) => { const u = new URL(`${B}${r}`); http.get({ hostname: u.hostname, port: u.port, path: u.pathname, headers: { host } }, (res) => { let t = ''; res.on('data', (c) => { t += c; }); res.on('end', () => ok(t)); }).on('error', falha); });
+check('domínio próprio da loja: /sitemap.xml e título também', /<title>Lanchonete JA<\/title>/.test(await porHost('/', 'www.lanchoneteja.com.br')) && (await porHost('/sitemap.xml', 'www.lanchoneteja.com.br')).includes('http://www.lanchoneteja.com.br/produto/'));
+await api('PUT', '/loja-virtual', { publicada: false }, A);
+check('loja fora do ar: sitemap 404, robots bloqueia tudo e página noindex', (await pag24(`${sub24}/sitemap.xml`)).s === 404 && /Disallow: \/\n/.test((await pag24(`${sub24}/robots.txt`)).t) && /noindex/.test((await pag24(`${sub24}/`)).t));
+await api('PUT', '/loja-virtual', { publicada: true }, A);
+check('sistema (fora da loja) não muda: a tela de login continua a do GiroStock', /<title>GiroStock<\/title>/.test((await pag24('/login')).t));
+
 await prod.query(`DELETE FROM lv_lojas WHERE tenant_id = $1`, [outra]).catch(() => {});
 await prod.query(`DELETE FROM tenants WHERE id = $1`, [outra]).catch(() => {}); // pode ficar se houver auditoria
 

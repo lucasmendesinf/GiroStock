@@ -11,6 +11,7 @@ const lv = require('../services/lojaVirtual');
 const email = require('../services/email');
 const { criarPedido } = require('../services/pedidos');
 const pedidosSite = require('../services/pedidosSite');
+const emailsPedido = require('../services/emailsPedidoSite');
 const frete = require('../services/frete');
 const { usuarioSistema } = require('../integracoes/comum');
 const { inserirCliente } = require('./customers.routes');
@@ -756,6 +757,7 @@ router.post('/pedidos', comConta, limitar('lv-pedido', 30, 10 * 60 * 1000), asyn
       throw err;
     }
   }
+  if (lv.fluxoDaLoja(loja) === 'ecommerce') emailsPedido.avisar(pedido.id, 'recebido'); // "recebemos seu pedido" (loja online)
   res.status(201).json(await pedidoPublico(loja, pedido.id, conta.id, baseUrl(req)));
 });
 

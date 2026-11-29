@@ -25,6 +25,7 @@ const raioSvc = require('./raio');
 const geocodificacao = require('./geocodificacao');
 const frete = require('./frete');
 const meApi = require('../integracoes/melhorenvio');
+const emailsPedido = require('./emailsPedidoSite');
 
 const db = () => pool.producao;
 const FUSO = 'America/Sao_Paulo';
@@ -847,6 +848,7 @@ const SITUACAO_MP = { approved: 'aprovado', authorized: 'pendente', pending: 'pe
 async function aplicarPagamentoMp(loja, pagamentoId, dadosMp) {
   const client = await db().connect();
   let estornar = null;
+  let aprovadoAgora = null;
   try {
     await client.query('BEGIN');
     const pg = (await client.query(`SELECT * FROM lv_pagamentos WHERE id = $1 FOR UPDATE`, [pagamentoId])).rows[0];
@@ -869,6 +871,7 @@ async function aplicarPagamentoMp(loja, pagamentoId, dadosMp) {
         await client.query(`UPDATE orders SET pago = true, forma_pagamento_prevista = 'online', pagamento_online = $2, pagamento_status = 'aprovado', atualizado_em = now() WHERE id = $1`, [o.id, pg.metodo]);
         // Pagamento anterior ainda pendente (ex.: Pix gerado e depois pago no cartao): fica cancelado
         await client.query(`UPDATE lv_pagamentos SET status = 'cancelled', atualizado_em = now() WHERE order_id = $1 AND id <> $2 AND status IN ('pending', 'in_process')`, [o.id, pg.id]);
+        aprovadoAgora = o.id;
         await logAudit(client, { tenantId: loja.tenant_id, usuarioId: null, acao: 'loja_pagamento_aprovado', recurso: 'orders', recursoId: o.id, detalhes: { numero: o.numero, metodo: pg.metodo, valor: Number(pg.valor), mp_id: pg.provedor_id } });
       }
     } else if (situacao === 'estornado') {
@@ -885,6 +888,8 @@ async function aplicarPagamentoMp(loja, pagamentoId, dadosMp) {
   } finally {
     client.release();
   }
+  // loja online: e-mail "pagamento aprovado" ao cliente (so na primeira aprovacao)
+  if (aprovadoAgora) emailsPedido.avisar(aprovadoAgora, 'aprovado');
   if (estornar) {
     try {
       await mp.estornar(tokenMp(loja), estornar.provedor_id, `estorno-${estornar.id}`);

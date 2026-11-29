@@ -105,7 +105,15 @@ app.use('/api', authRequired, masterConfigRoutes);
 const lojaDist = path.join(__dirname, '..', '..', 'loja', 'dist');
 if (fs.existsSync(lojaDist)) {
   const lojaVirtual = require('./services/lojaVirtual');
+  const lojaSeo = require('./services/lojaSeo');
   const indexLoja = () => path.join(lojaDist, 'index.html');
+  // index.html em memoria (relido quando o build muda): cada pagina sai com o titulo e a previa dela (lojaSeo)
+  let htmlLoja = { em: 0, html: '' };
+  const lerIndexLoja = () => {
+    const em = fs.statSync(indexLoja()).mtimeMs;
+    if (em !== htmlLoja.em) htmlLoja = { em, html: fs.readFileSync(indexLoja(), 'utf8') };
+    return htmlLoja.html;
+  };
   app.use('/loja-assets', express.static(lojaDist, { index: false, maxAge: '365d', immutable: true }));
   app.use(async (req, res, next) => {
     if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path.startsWith('/loja-assets/')) return next();
@@ -114,8 +122,20 @@ if (fs.existsSync(lojaDist)) {
       try { ehLoja = !!(await lojaVirtual.lojaIdDoHost(req.hostname)); } catch (err) { ehLoja = false; }
     }
     if (!ehLoja) return next();
+    try {
+      if (/\/sitemap\.xml$/.test(req.path)) {
+        const xml = await lojaSeo.sitemap(req);
+        if (!xml) return res.status(404).type('text/plain').send('loja fora do ar');
+        return res.set('Cache-Control', 'public, max-age=3600').type('application/xml').send(xml);
+      }
+      if (/\/robots\.txt$/.test(req.path)) return res.set('Cache-Control', 'public, max-age=3600').type('text/plain').send(await lojaSeo.robots(req));
+    } catch (err) {
+      return res.status(404).type('text/plain').send('loja não encontrada');
+    }
     res.set('Cache-Control', 'no-cache');
-    return res.sendFile(indexLoja());
+    let html;
+    try { html = lerIndexLoja(); } catch (err) { return res.sendFile(indexLoja()); }
+    return res.type('html').send(await lojaSeo.paginaComMeta(req, html));
   });
 }
 

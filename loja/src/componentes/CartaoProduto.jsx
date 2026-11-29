@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useLoja } from '../estado.jsx';
 import { brl } from '../util';
@@ -70,17 +71,28 @@ export function Grade({ produtos }) {
   return <div className="grade">{produtos.map((p) => <CartaoProduto key={p.id} p={p} />)}</div>;
 }
 
-// Prateleira: produtos lado a lado com rolagem (setas no computador).
+// Prateleira: produtos lado a lado com rolagem (setas no computador, so quando ha mais produtos do que cabem).
 export function Prateleira({ produtos }) {
-  function rolar(e, lado) {
-    const trilho = e.currentTarget.parentElement.querySelector('.prateleira-trilho');
-    trilho.scrollBy({ left: lado * trilho.clientWidth * 0.9, behavior: 'smooth' });
+  const trilho = useRef(null);
+  const [rola, setRola] = useState(true);
+  useEffect(() => {
+    const t = trilho.current;
+    if (!t) return undefined;
+    const medir = () => setRola(t.scrollWidth > t.clientWidth + 2);
+    medir();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(medir);
+    ro.observe(t);
+    return () => ro.disconnect();
+  }, [produtos]);
+  function rolar(lado) {
+    trilho.current.scrollBy({ left: lado * trilho.current.clientWidth * 0.9, behavior: 'smooth' });
   }
   return (
-    <div className="prateleira">
-      <button type="button" className="prateleira-seta esquerda" onClick={(e) => rolar(e, -1)} aria-label="Anteriores">‹</button>
-      <div className="prateleira-trilho">{produtos.map((p) => <CartaoProduto key={p.id} p={p} />)}</div>
-      <button type="button" className="prateleira-seta direita" onClick={(e) => rolar(e, 1)} aria-label="Próximos">›</button>
+    <div className={`prateleira ${rola ? '' : 'sem-rolagem'}`}>
+      <button type="button" className="prateleira-seta esquerda" onClick={() => rolar(-1)} aria-label="Anteriores">‹</button>
+      <div className="prateleira-trilho" ref={trilho}>{produtos.map((p) => <CartaoProduto key={p.id} p={p} />)}</div>
+      <button type="button" className="prateleira-seta direita" onClick={() => rolar(1)} aria-label="Próximos">›</button>
     </div>
   );
 }

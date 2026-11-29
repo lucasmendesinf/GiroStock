@@ -49,7 +49,8 @@ input[type=radio], input[type=checkbox] { width: 20px; height: 20px; padding: 0;
 .topo-categorias > div { max-width: 1180px; margin: 0 auto; display: flex; gap: 4px; padding: 0 8px; overflow-x: auto; scrollbar-width: none; }
 .topo-categorias a { padding: 10px 12px; text-decoration: none; font-weight: 600; font-size: .9rem; white-space: nowrap; opacity: .92; }
 .topo-categorias a:hover { opacity: 1; text-decoration: underline; }
-.topo-categorias .oferta { color: var(--primaria); }
+.topo-categorias .oferta { color: var(--sobre-topo); opacity: 1; font-weight: 800; } /* legivel com qualquer cor do topo */
+.topo-categorias .oferta::before { content: '%'; display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 6px; border-radius: 50%; background: var(--sobre-topo); color: var(--topo); font-size: .7rem; font-weight: 900; vertical-align: 1px; }
 
 /* menu lateral */
 .gaveta-fundo { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.45); }
@@ -64,6 +65,12 @@ input[type=radio], input[type=checkbox] { width: 20px; height: 20px; padding: 0;
 /* WhatsApp */
 .whatsapp-flutuante { position: fixed; right: 16px; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 31; width: 58px; height: 58px; border-radius: 50%; background: #25d366; color: #fff; display: grid; place-items: center; box-shadow: 0 6px 18px rgba(0,0,0,.25); }
 .whatsapp-flutuante.com-barra { bottom: calc(86px + env(safe-area-inset-bottom)); }
+/* celular e tablet: botao menor, cobrindo menos os produtos */
+@media (max-width: 959px) {
+  .whatsapp-flutuante { width: 48px; height: 48px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); }
+  .whatsapp-flutuante svg { width: 24px; height: 24px; }
+  .whatsapp-flutuante.com-barra { bottom: calc(80px + env(safe-area-inset-bottom)); }
+}
 
 .conteudo { max-width: 1180px; margin: 0 auto; padding: 14px 16px 110px; min-height: 60vh; }
 body:not(.modelo-cardapio) { background: var(--painel); }
@@ -315,6 +322,7 @@ body:not(.modelo-cardapio) .cartao .preco b { color: var(--texto); }
   .prateleira-trilho { grid-auto-columns: calc((100% - 48px) / 4); }
   .modelo-vitrine .prateleira-trilho { grid-auto-columns: calc((100% - 32px) / 3); }
   .prateleira-seta { display: grid; place-items: center; }
+  .prateleira.sem-rolagem .prateleira-seta { display: none; } /* tudo cabe na tela: sem setas */
   .whatsapp-flutuante, .whatsapp-flutuante.com-barra { bottom: 24px; right: 24px; }
   .grade { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .modelo-vitrine .grade { grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -359,7 +359,9 @@ router.get('/master/empresas/:id/loja-virtual/dns', async (req, res) => {
   const emp = await empresaOuErro(req.params.id);
   const loja = await lojaVirtual.lojaDaEmpresa(db, emp.id);
   const dominios = await lojaVirtual.dominiosDaLoja(db, loja.id);
-  res.json({ alvo: dnsLoja.alvo(), dominios: await Promise.all(dominios.map((d) => dnsLoja.conferir(d))) });
+  // DNS, se a loja abre no endereco e o cadeado (HTTPS). Em testes (simulador), conecta neste servidor sem HTTPS.
+  const conexao = process.env.LOJA_VERIFICAR_LOCAL === '1' ? { protocolo: 'http', host: '127.0.0.1', porta: Number(process.env.PORT) || 3000 } : undefined;
+  res.json({ alvo: dnsLoja.alvo(), dominios: await Promise.all(dominios.map((d) => dnsLoja.verificar(d, loja.id, conexao))) });
 });
 
 // ---------------------------------------------------------------- Usuarios & seguranca

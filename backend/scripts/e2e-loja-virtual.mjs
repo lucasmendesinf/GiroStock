@@ -931,6 +931,15 @@ const cfg26 = (await api('GET', '/loja-virtual', null, A)).j;
 check('painel: textos padrão para ver/editar e sem a pendência da lei', /7 \(sete\) dias/.test(cfg26.config.politicas_padrao.trocas) && !cfg26.pendencias.some((x) => /razão social/.test(x)), cfg26.pendencias);
 check('página da política com título para o Google', /<title>Trocas e devoluções \| Lanchonete JA<\/title>/.test((await pag24('/loja/lanchoneteja/politica/trocas')).t));
 
+console.log('\n# 27. Verificar domínio (Master)');
+await api('PUT', `/master/empresas/${empresa}/loja-virtual`, { dominios: 'www.lanchoneteja.com.br\nnao-existe-e2e-gs.com.br' }, MAS);
+const ver27 = await api('GET', `/master/empresas/${empresa}/loja-virtual/dns`, null, MAS);
+const d27 = ver27.j.dominios && ver27.j.dominios.find((x) => x.dominio === 'nao-existe-e2e-gs.com.br');
+check('verificar domínio: DNS, se a loja abre e o cadeado, para cada domínio', ver27.s === 200 && ver27.j.dominios.length === 2 && d27 && d27.dns && d27.site && d27.ssl && d27.pronto === false, ver27.j);
+check('domínio que não existe: "não abre" e sem cadeado, explicando', d27 && d27.site.situacao === 'nao_abre' && d27.ssl.ok === false && /não abriu/.test(d27.site.mensagem), d27);
+check('cliente (Administrador) não verifica domínio do Master -> 403', (await api('GET', `/master/empresas/${empresa}/loja-virtual/dns`, null, A)).s === 403);
+await api('PUT', `/master/empresas/${empresa}/loja-virtual`, { dominios: 'www.lanchoneteja.com.br\nlanchoneteja.com.br' }, MAS);
+
 await prod.query(`DELETE FROM lv_lojas WHERE tenant_id = $1`, [outra]).catch(() => {});
 await prod.query(`DELETE FROM tenants WHERE id = $1`, [outra]).catch(() => {}); // pode ficar se houver auditoria
 

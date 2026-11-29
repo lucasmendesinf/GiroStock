@@ -123,6 +123,28 @@ vez só**, com um subdomínio curinga.
 Enquanto o curinga não estiver pronto, toda loja já funciona pelo link reserva, sem configurar nada:
 `https://girostock.calutec.com.br/loja/<nome>/`.
 
+## Domínio próprio da loja (ex.: `lojadocliente.com.br`)
+
+O sistema reconhece a loja pelo endereço digitado: basta o domínio chegar no **mesmo aplicativo** do GiroStock e estar
+cadastrado na empresa (Master → Empresas → ficha → Loja virtual → *Domínios próprios*).
+
+**Domínio na conta cPanel do GiroStock (`calutecc`)** — o caminho mais simples:
+1. cPanel → **Domínios** → *Criar um novo domínio* → `lojadocliente.com.br`. Desmarque "compartilhar raiz" (se aparecer) e
+   aponte a **raiz do documento para a mesma pasta do GiroStock** (ex.: `/home/calutecc/girostock/public`). O `.htaccess`
+   do Passenger dessa pasta faz o mesmo app Node atender o domínio novo.
+2. **SSL/TLS Status** → *Run AutoSSL* (cadeado para o domínio e o `www`).
+3. No Master, cadastre `lojadocliente.com.br` e `www.lojadocliente.com.br` na loja da empresa e clique em
+   **Verificar domínio**: as três linhas (DNS, Loja, Cadeado) ficam verdes quando estiver tudo pronto.
+
+**Domínio de outra conta da revenda** (o site/e-mail do cliente continua onde está): use um subdomínio, ex.
+`loja.cliente.com.br`, criado na conta do GiroStock com a raiz na pasta do GiroStock. Se o cPanel recusar ("pertence a
+outro usuário"), no **WHM → Tweak Settings → Domains** ligue *Allow cPanel users to create subdomains across accounts*.
+Para usar o domínio principal (`cliente.com.br`), remova-o da conta do cliente e crie na conta do GiroStock.
+
+**DNS fora do servidor** (Registro.br, Cloudflare…): `www` → CNAME para `girostock.calutec.com.br` (ou `LOJA_DNS_ALVO`);
+domínio sem www → registro A para o IP do servidor (`LOJA_DNS_IP`). Depois, crie o domínio no cPanel como acima (para o
+AutoSSL gerar o cadeado).
+
 ## Nota fiscal (NFC-e): PHP no servidor
 
 O módulo de nota fiscal usa o PHP do servidor (linha de comando) para assinar e enviar as notas. Precisa de PHP 8.1+ com

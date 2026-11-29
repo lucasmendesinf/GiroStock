@@ -7,6 +7,7 @@ import { Field, Modal } from '../components/ui.jsx';
 import EscolherComplementos, { assinatura, precoComplementos, textoComplementos } from '../components/EscolherComplementos.jsx';
 import { precoComFaixa, totaisPorProduto } from '../utils/faixas.js';
 import { brl } from '../utils/format';
+import AtalhoTelaInicial from '../components/AtalhoTelaInicial.jsx';
 
 // App do garcom (celular): minhas comandas, nova comanda (mesa/pista), comanda com rodadas e extrato.
 // O carrinho da rodada ainda nao enviada fica no aparelho (localStorage) por comanda; o envio usa um client_id que o servidor
@@ -118,6 +119,7 @@ function Inicio() {
         <Link to="/garcom/extrato" className="gc-icone" aria-label="Meu extrato" title="Meu extrato">💰</Link>
       </div>
       <div className="gc-body">
+        <AtalhoTelaInicial />
         <div className="gc-destaque">
           <div className="gc-sub">Em aberto nas minhas comandas</div>
           <div className="gc-valor">{brl(totalAberto)}</div>

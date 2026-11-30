@@ -7,11 +7,13 @@ import VisaoGeral from './master/VisaoGeral.jsx';
 import Auditoria from './master/Auditoria.jsx';
 import Backups from './master/Backups.jsx';
 import Config from './master/Config.jsx';
+import Dominios from './master/Dominios.jsx';
 
 // Painel Master: navegacao por abas.
 const ABAS = [
   { to: '/master/visao-geral', label: 'Visão geral' },
   { to: '/master/empresas', label: 'Empresas' },
+  { to: '/master/dominios', label: 'Domínios' },
   { to: '/master/usuarios', label: 'Usuários & segurança' },
   { to: '/master/modo-teste', label: 'Modo teste' },
   { to: '/master/backups', label: 'Backups & dados' },
@@ -38,6 +40,7 @@ export default function Master() {
       <Routes>
         <Route path="visao-geral" element={<VisaoGeral />} />
         <Route path="empresas" element={<Empresas />} />
+        <Route path="dominios" element={<Dominios />} />
         <Route path="usuarios" element={<Usuarios />} />
         <Route path="modo-teste" element={<ModoTeste />} />
         <Route path="auditoria" element={<Auditoria />} />

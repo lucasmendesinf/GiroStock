@@ -125,6 +125,15 @@ Enquanto o curinga não estiver pronto, toda loja já funciona pelo link reserva
 
 ## Domínio próprio da loja (ex.: `lojadocliente.com.br`)
 
+**Jeito mais fácil: Master → Domínios.** Cadastre uma vez o acesso ao cPanel da conta do GiroStock (endereço
+`https://servidor:2083`, usuário, pasta do GiroStock e um token de API criado em *cPanel → Segurança → Gerenciar tokens
+de API*; o token fica cifrado e precisa de `TOTP_ENC_KEY` no servidor). Depois, para cada domínio: aponte o DNS no
+Registro.br para a revenda e, no Master → Domínios, **Adicionar domínio** (digite o domínio e escolha a loja). O sistema
+cria o domínio no cPanel na pasta do GiroStock, pede o AutoSSL e liga o domínio (com e sem www) à loja. Na mesma tela:
+trocar de loja, desligar, remover do servidor e **Verificar** (DNS, loja abrindo e cadeado).
+
+Abaixo, o jeito manual (pelo cPanel), caso a hospedagem não libere tokens de API.
+
 O sistema reconhece a loja pelo endereço digitado: basta o domínio chegar no **mesmo aplicativo** do GiroStock e estar
 cadastrado na empresa (Master → Empresas → ficha → Loja virtual → *Domínios próprios*).
 

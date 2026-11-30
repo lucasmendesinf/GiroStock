@@ -6,7 +6,7 @@ const SITUACAO_DNS = { ok: ['ok', 'apontando certo'], aponta_outro: ['err', 'apo
 const SITUACAO_SITE = { ok: ['ok', 'abre a loja'], outra_loja: ['err', 'abre outra loja'], nao_e_girostock: ['err', 'abre outro site'], loja_desconhecida: ['warn', 'não abre a loja'], nao_abre: ['warn', 'não abre'] };
 
 // Resultado da verificacao de um dominio: DNS, loja abrindo e cadeado.
-function Verificacao({ x }) {
+export function Verificacao({ x }) {
   const [cd, td] = SITUACAO_DNS[x.dns ? x.dns.situacao : x.situacao] || ['', x.situacao];
   const [cs, ts] = x.site ? SITUACAO_SITE[x.site.situacao] || ['', x.site.situacao] : ['', '—'];
   const linha = (rotulo, cls, txt, msg) => (
@@ -88,7 +88,7 @@ export default function LojaEndereco({ empresaId }) {
       {dns && dns.dominios.map((x) => <Verificacao key={x.dominio} x={x} />)}
       {d.dominios.length > 0 && (
         <div className="ped-nota" style={{ marginTop: 8 }}>
-          <b>Como ligar o domínio</b><br />
+          <b>Como ligar o domínio</b> — mais fácil: aba <b>Domínios</b> do Master (cria no cPanel, pede o cadeado e liga à loja sozinho).<br />
           <b>No cPanel deste servidor</b> (conta do GiroStock): <i>Domínios → Criar um novo domínio</i> → digite o domínio e aponte a
           <b> raiz do documento para a mesma pasta do GiroStock</b>. Depois, <i>SSL/TLS Status → Run AutoSSL</i> para o cadeado.
           Domínio de outra conta da revenda: use um subdomínio (ex.: <code>loja.cliente.com.br</code>); se o cPanel recusar, no WHM ligue

@@ -39,6 +39,7 @@
     "test:e2e:financeiro": "node scripts/e2e-financeiro.mjs",
     "test:e2e:relatorios": "node scripts/e2e-relatorios.mjs",
     "mp:simulador": "node scripts/mercadopago-simulador.mjs",
+    "cpanel:simulador": "node scripts/cpanel-simulador.mjs",
     "me:simulador": "node scripts/melhorenvio-simulador.mjs",
     "test:e2e:loja-virtual": "node scripts/e2e-loja-virtual.mjs",
     "test:e2e:cardapio": "node scripts/e2e-cardapio.mjs",
@@ -56,6 +57,7 @@
     "test:e2e:cancelar-autorizacao": "node scripts/e2e-cancelar-autorizacao.mjs",
     "test:e2e:pdv-offline": "node scripts/e2e-pdv-offline.mjs",
     "test:e2e:whatsapp": "node scripts/e2e-whatsapp.mjs",
+    "test:e2e:master-dominios": "node scripts/e2e-master-dominios.mjs",
     "test:e2e:teste-integracoes": "node scripts/e2e-teste-integracoes.mjs"
   },
   "dependencies": {

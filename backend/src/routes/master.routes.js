@@ -17,6 +17,7 @@ const { mostrarTeste, semDadosDeTeste } = require('../utils/dadosTeste');
 const pool = require('../db/pool');
 const lojaVirtual = require('../services/lojaVirtual');
 const dnsLoja = require('../services/dnsLoja');
+const dominiosServidor = require('../services/dominiosServidor');
 
 // Painel Master. Todas as rotas exigem a area Master e usam SEMPRE a producao (pool.producao), mesmo em modo teste.
 // Nada aqui le ou devolve vendas, pedidos, clientes ou produtos das empresas: o Master administra a plataforma.
@@ -362,6 +363,49 @@ router.get('/master/empresas/:id/loja-virtual/dns', async (req, res) => {
   // DNS, se a loja abre no endereco e o cadeado (HTTPS). Em testes (simulador), conecta neste servidor sem HTTPS.
   const conexao = process.env.LOJA_VERIFICAR_LOCAL === '1' ? { protocolo: 'http', host: '127.0.0.1', porta: Number(process.env.PORT) || 3000 } : undefined;
   res.json({ alvo: dnsLoja.alvo(), dominios: await Promise.all(dominios.map((d) => dnsLoja.verificar(d, loja.id, conexao))) });
+});
+
+// ---------------------------------------------------------------- Dominios das lojas (cPanel)
+// O Master cria o dominio no cPanel da conta do GiroStock, pede o cadeado e liga a loja, sem entrar no cPanel.
+const auditDom = (req, acao, detalhes) => logAudit(db, { tenantId: req.user.tenantId, usuarioId: req.user.id, acao, recurso: 'dominios', recursoId: null, detalhes });
+router.get('/master/dominios', async (req, res) => {
+  res.json(await dominiosServidor.listar());
+});
+router.put('/master/dominios/acesso', async (req, res) => {
+  const b = req.body || {};
+  const r = await dominiosServidor.salvarAcesso(b, req.user.id);
+  await auditDom(req, 'master_cpanel_acesso_salvar', { url: r.url, usuario: r.usuario, pasta: r.pasta, token_novo: !!String(b.token || '').trim() });
+  res.json(r);
+});
+router.delete('/master/dominios/acesso', async (req, res) => {
+  const r = await dominiosServidor.removerAcesso();
+  await auditDom(req, 'master_cpanel_acesso_remover', {});
+  res.json(r);
+});
+router.post('/master/dominios', async (req, res) => {
+  const b = req.body || {};
+  const r = await dominiosServidor.adicionar({ dominio: b.dominio, empresa_id: b.empresa_id || null });
+  await auditDom(req, 'master_dominio_adicionar', { ...r, empresa_id: b.empresa_id || null });
+  res.status(201).json(r);
+});
+router.post('/master/dominios/cadeado', async (req, res) => {
+  const r = await dominiosServidor.pedirCadeado();
+  await auditDom(req, 'master_dominio_autossl', r);
+  res.json(r);
+});
+router.put('/master/dominios/:dominio', async (req, res) => {
+  const b = req.body || {};
+  const r = await dominiosServidor.trocarLoja(req.params.dominio, b.empresa_id || null);
+  await auditDom(req, b.empresa_id ? 'master_dominio_ligar' : 'master_dominio_desligar', { ...r, empresa_id: b.empresa_id || null });
+  res.json(r);
+});
+router.delete('/master/dominios/:dominio', async (req, res) => {
+  const r = await dominiosServidor.removerDoServidor(req.params.dominio);
+  await auditDom(req, 'master_dominio_remover', r);
+  res.json(r);
+});
+router.get('/master/dominios/:dominio/verificar', async (req, res) => {
+  res.json(await dominiosServidor.verificar(req.params.dominio));
 });
 
 // ---------------------------------------------------------------- Usuarios & seguranca

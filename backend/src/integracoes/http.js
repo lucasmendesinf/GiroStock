@@ -2,6 +2,16 @@
 const http = require('http');
 const https = require('https');
 const { URL } = require('url');
+const zlib = require('zlib');
+
+// Resposta comprimida (o iFood comprime ate erros, mesmo sem pedirmos): sem abrir, a mensagem vira lixo na tela.
+// O limite de saida evita que uma resposta minuscula expanda sem fim na memoria.
+const ABRIR = { gzip: zlib.gunzipSync, deflate: zlib.inflateSync, br: zlib.brotliDecompressSync };
+function textoDe(bruto, codificacao) {
+  const abrir = ABRIR[String(codificacao || '').trim().toLowerCase()];
+  if (!abrir || bruto.length === 0) return bruto.toString('utf8');
+  try { return abrir(bruto, { maxOutputLength: 20 * 1024 * 1024 }).toString('utf8'); } catch { return '(resposta ilegível da plataforma)'; }
+}
 
 class ErroPlataforma extends Error {
   constructor(status, mensagem, corpo) {
@@ -17,7 +27,7 @@ class ErroPlataforma extends Error {
 function requisicao(metodo, endereco, opcoes = {}) {
   const url = new URL(endereco);
   const cliente = url.protocol === 'http:' ? http : https;
-  const headers = { accept: 'application/json', ...(opcoes.headers || {}) };
+  const headers = { accept: 'application/json', 'accept-encoding': 'identity', ...(opcoes.headers || {}) };
   let corpo = null;
   if (opcoes.form) {
     corpo = new URLSearchParams(opcoes.form).toString();
@@ -35,7 +45,7 @@ function requisicao(metodo, endereco, opcoes = {}) {
       const partes = [];
       res.on('data', (c) => partes.push(c));
       res.on('end', () => {
-        const texto = Buffer.concat(partes).toString('utf8');
+        const texto = textoDe(Buffer.concat(partes), res.headers['content-encoding']);
         let dados = texto;
         if (texto) { try { dados = (opcoes.interpretar || JSON.parse)(texto); } catch { /* texto puro */ } } else dados = null;
         resolve({ status: res.statusCode, corpo: dados });

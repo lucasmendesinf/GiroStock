@@ -23,19 +23,22 @@ const db = pool; // banco do contexto: producao, ou o de teste no modo teste (iF
 const configuracoes = requireArea('Configuracoes');
 const pedidos = requireArea('Pedidos');
 
-const STATUS_PUBLICO = 'id, location_id, plataforma, status, merchant_id, merchant_nome, aceite_automatico, modo_teste, produto_teste_id, cardapio_enviado_em, codigo_vinculo, codigo_vinculo_expira_em, lojas_disponiveis, ultimo_polling_em, ultimo_erro, ultimo_erro_em, criado_em';
+const STATUS_PUBLICO = 'id, location_id, plataforma, status, merchant_id, merchant_nome, ambiente, aceite_automatico, modo_teste, produto_teste_id, cardapio_enviado_em, codigo_vinculo, codigo_vinculo_expira_em, lojas_disponiveis, ultimo_polling_em, ultimo_erro, ultimo_erro_em, criado_em';
 
 // ---------- conexoes por loja ----------
 router.get('/integracoes', configuracoes, async (req, res) => {
   const { rows } = await db.query(`SELECT ${STATUS_PUBLICO} FROM integracoes_delivery WHERE tenant_id = $1 ORDER BY criado_em`, [req.user.tenantId]);
-  res.json({ ifood_configurado: api.configurado(), food99_configurado: api99.configurado(), integracoes: rows });
+  res.json({
+    ifood_configurado: api.configurado(), ifood_ambientes: Object.fromEntries(api.AMBIENTES.map((a) => [a, api.configurado(a)])),
+    food99_configurado: api99.configurado(), integracoes: rows,
+  });
 });
 
 router.post('/integracoes/:plataforma(ifood|99food)/conectar', configuracoes, async (req, res) => {
   const locationId = (req.body || {}).location_id;
   if (!isUuid(locationId)) throw new HttpError(400, 'escolha a loja');
   assertLocationAccess(req.user, locationId, `conectar o ${comum.NOME[req.params.plataforma]} nesta loja`);
-  res.status(201).json(await comum.plataforma(req.params.plataforma).iniciarConexao(req.user, locationId));
+  res.status(201).json(await comum.plataforma(req.params.plataforma).iniciarConexao(req.user, locationId, (req.body || {}).ambiente || undefined));
 });
 
 // iFood: cola o codigo de autorizacao do Portal do Parceiro. 99Food: confere se a loja ja autorizou o app.
@@ -46,6 +49,13 @@ router.post('/integracoes/:id/concluir', configuracoes, async (req, res) => {
 
 router.post('/integracoes/:id/loja', configuracoes, async (req, res) => {
   res.json(await ifood.escolherLoja(req.user, req.params.id, String((req.body || {}).merchant_id || '')));
+});
+
+// iFood: trocar o ambiente da loja (teste / producao). Desconecta; depois e so conectar de novo.
+router.post('/integracoes/:id/ambiente', configuracoes, async (req, res) => {
+  const integ = await comum.integracao(req.params.id, req.user.tenantId);
+  assertLocationAccess(req.user, integ.location_id, 'trocar o ambiente do iFood desta loja');
+  res.json(await ifood.trocarAmbiente(req.user, integ, (req.body || {}).ambiente));
 });
 
 router.patch('/integracoes/:id', configuracoes, async (req, res) => {

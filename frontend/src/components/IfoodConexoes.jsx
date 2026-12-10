@@ -8,6 +8,7 @@ const ROTULO = {
   aguardando_codigo: ['warn', 'Aguardando autorização'], escolher_loja: ['warn', 'Escolher a loja do iFood'],
   conectado: ['ok', 'Conectado'], reautorizar: ['err', 'Reconectar'], desconectado: ['', 'Desconectado'],
 };
+const AMBIENTE = { teste: 'Teste', producao: 'Produção' };
 const quando = (v) => (v ? new Date(v).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'nunca');
 
 // iFood por loja (Lojas & PDVs): conectar (codigo de vinculo -> Portal do Parceiro -> codigo de autorizacao),
@@ -18,6 +19,7 @@ export default function IfoodConexoes({ lojas }) {
   const [dados, setDados] = useState(null);
   const [conectando, setConectando] = useState(null); // { loja, id, codigo, link } ou { loja, id, lojas } (escolher)
   const [cardapio, setCardapio] = useState(null); // { integ, loja }
+  const [escolhido, setEscolhido] = useState({}); // loja sem conexao ainda: ambiente escolhido na tela
   const { user } = useAuth();
   const emTeste = !!(user && user.modoTeste);
 
@@ -26,13 +28,28 @@ export default function IfoodConexoes({ lojas }) {
   if (!dados) return null;
 
   const porLoja = Object.fromEntries(dados.integracoes.filter((i) => i.plataforma === 'ifood').map((i) => [i.location_id, i]));
+  const temApp = dados.ifood_ambientes || {};
+  const ambienteDa = (loja) => (porLoja[loja.id] ? porLoja[loja.id].ambiente : escolhido[loja.id] || (temApp.producao ? 'producao' : 'teste'));
+  async function trocarAmbiente(loja, ambiente) {
+    const i = porLoja[loja.id];
+    if (ambienteDa(loja) === ambiente) return;
+    if (!i) { setEscolhido({ ...escolhido, [loja.id]: ambiente }); return; }
+    if (i.status !== 'desconectado' && !(await confirmar({
+      titulo: `Mudar o iFood da loja ${loja.nome} para ${AMBIENTE[ambiente]}?`,
+      mensagem: ambiente === 'producao'
+        ? 'A conexão de teste é desligada e você conecta a loja real de novo. Depois de conectada, o GiroStock volta a pausar e reativar no cardápio real os produtos marcados "Vender no iFood".'
+        : 'A conexão real é desligada: os pedidos dos clientes no iFood deixam de entrar no GiroStock até você voltar para Produção e conectar de novo.',
+      confirmar: `Mudar para ${AMBIENTE[ambiente]}`, perigo: ambiente === 'teste',
+    }))) return;
+    try { await api.post(`/integracoes/${i.id}/ambiente`, { ambiente }); toast.sucesso(`iFood em ${AMBIENTE[ambiente]}: clique em Conectar`); carregar(); } catch (err) { toast.erro(err); }
+  }
   async function conectar(loja) {
     if (emTeste) {
       // modo teste: iFood simulado, conecta direto (sem Portal do Parceiro)
       try { const r = await api.post('/integracoes/ifood/conectar-teste', { location_id: loja.id }); toast.sucesso(`iFood de teste conectado: ${r.merchant_nome}`); carregar(); } catch (err) { toast.erro(err); }
       return;
     }
-    try { const r = await api.post('/integracoes/ifood/conectar', { location_id: loja.id }); setConectando({ loja, ...r }); carregar(); } catch (err) { toast.erro(err); }
+    try { const r = await api.post('/integracoes/ifood/conectar', { location_id: loja.id, ambiente: ambienteDa(loja) }); setConectando({ loja, ...r }); carregar(); } catch (err) { toast.erro(err); }
   }
   async function alternarAceite(i) {
     try { await api.patch(`/integracoes/${i.id}`, { aceite_automatico: !i.aceite_automatico }); toast.sucesso(!i.aceite_automatico ? 'Aceite automático ligado' : 'Aceite automático desligado'); carregar(); } catch (err) { toast.erro(err); }
@@ -63,14 +80,25 @@ export default function IfoodConexoes({ lojas }) {
         const i = porLoja[l.id];
         const [cor, rot] = ROTULO[i ? i.status : 'desconectado'];
         const ligado = i && i.status === 'conectado';
+        const ambiente = ambienteDa(l);
         return (
           <div key={l.id} className="ifood-loja">
             <div>
               <b>{l.nome}</b> <span className={`ped-pill ${cor}`}>{rot}</span>
+              {!emTeste && ligado && ambiente === 'teste' && <span className="ped-pill warn" style={{ marginLeft: 6 }}>AMBIENTE DE TESTE</span>}
               {ligado && <div className="form-hint" style={{ margin: '2px 0 0' }}>Loja no iFood: <b>{i.merchant_nome}</b> · última verificação {quando(i.ultimo_polling_em)}</div>}
               {i && i.ultimo_erro && i.status !== 'desconectado' && <div className="form-hint" style={{ margin: '2px 0 0', color: 'var(--err)' }}>Último problema ({quando(i.ultimo_erro_em)}): {i.ultimo_erro}</div>}
             </div>
             <div className="row-actions" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+              {!emTeste && dados.ifood_configurado && (
+                <div className="segmentado ifood-ambiente" role="radiogroup" aria-label={`Ambiente do iFood na loja ${l.nome}`}>
+                  {['teste', 'producao'].map((a) => (
+                    <button key={a} type="button" role="radio" aria-checked={ambiente === a} className={ambiente === a ? 'ativo' : ''}
+                      disabled={!temApp[a] && ambiente !== a} title={temApp[a] ? undefined : `O app de ${AMBIENTE[a].toLowerCase()} do iFood ainda não está configurado no servidor`}
+                      onClick={() => trocarAmbiente(l, a)}>{AMBIENTE[a]}</button>
+                  ))}
+                </div>
+              )}
               {ligado && (
                 <label className="check" title="Aceita no iFood assim que o pedido chega, se todos os itens estão vinculados e há estoque">
                   <input type="checkbox" checked={i.aceite_automatico} onChange={() => alternarAceite(i)} /> Aceitar automaticamente
@@ -85,9 +113,14 @@ export default function IfoodConexoes({ lojas }) {
               {!ligado && i && i.status === 'escolher_loja' && (
                 <button type="button" className="btn-link" onClick={() => setConectando({ loja: l, id: i.id, lojas: i.lojas_disponiveis })}>Escolher a loja do iFood</button>
               )}
-              {!ligado && dados.ifood_configurado && <button type="button" className="btn-primario" onClick={() => conectar(l)}>{emTeste ? 'Conectar iFood de teste' : i && i.status === 'reautorizar' ? 'Reconectar iFood' : 'Conectar iFood'}</button>}
+              {!ligado && dados.ifood_configurado && (emTeste || temApp[ambiente]) && <button type="button" className="btn-primario" onClick={() => conectar(l)}>{emTeste ? 'Conectar iFood de teste' : i && i.status === 'reautorizar' ? 'Reconectar iFood' : 'Conectar iFood'}</button>}
             </div>
-            {ligado && !emTeste && <ModoTeste integ={i} onChange={(m) => alterarTeste(i, m)} />}
+            {!emTeste && ambiente === 'teste' && (
+              <div className="form-hint" style={{ flex: '1 1 100%', margin: 0, color: 'var(--warn)' }}>
+                Ambiente de teste: conecte a <b>loja de teste do iFood</b>, não a do cliente. Os pedidos de teste mexem no estoque e nas vendas desta loja do GiroStock.
+              </div>
+            )}
+            {ligado && !emTeste && (ambiente === 'teste' || i.modo_teste) && <ModoTeste integ={i} onChange={(m) => alterarTeste(i, m)} />}
           </div>
         );
       })}
@@ -118,7 +151,7 @@ function ConectarModal({ estado, onClose }) {
     try { const r = await api.post(`/integracoes/${estado.id}/loja`, { merchant_id: escolha }); toast.sucesso(`iFood conectado: ${r.merchant_nome}`); onClose(); } catch (err) { toast.erro(err); } finally { setSalvando(false); }
   }
   return (
-    <Modal titulo={`Conectar o iFood · ${estado.loja.nome}`} onClose={onClose} largura="larga">
+    <Modal titulo={`Conectar o iFood${estado.ambiente === 'teste' ? ' (teste)' : ''} · ${estado.loja.nome}`} onClose={onClose} largura="larga">
       {lojas ? (
         <form className="form-stack" onSubmit={escolher}>
           <p>Sua conta do iFood tem mais de uma loja. Qual delas é a <b>{estado.loja.nome}</b>?</p>
@@ -153,7 +186,7 @@ function ModoTeste({ integ, onChange }) {
   return (
     <div className="ifood-teste">
       <label className="check" title="Só para a conta de teste do iFood: itens que o GiroStock não reconhece entram como o produto de teste">
-        <input type="checkbox" checked={!!integ.modo_teste} onChange={() => onChange({ modo_teste: !integ.modo_teste })} /> Modo teste (conta de teste do iFood)
+        <input type="checkbox" checked={!!integ.modo_teste} onChange={() => onChange({ modo_teste: !integ.modo_teste })} /> Aceitar itens desconhecidos como um produto de teste
       </label>
       {integ.modo_teste && (
         <div className="ifood-teste-corpo">
@@ -164,7 +197,7 @@ function ModoTeste({ integ, onChange }) {
             </select>
           </Field>
           {!integ.produto_teste_id && <div className="form-hint" style={{ color: 'var(--warn)' }}>Escolha o produto de teste para os pedidos de teste entrarem sozinhos.</div>}
-          <div className="form-hint">Desligue o modo teste antes de começar a vender de verdade no iFood.</div>
+          <div className="form-hint">Ao mudar a loja para Produção, esta opção é desligada sozinha.</div>
         </div>
       )}
     </div>

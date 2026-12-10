@@ -1,7 +1,9 @@
 // Cliente da API do iFood (Merchant API). Todos os caminhos ficam aqui: se a homologacao apontar diferenca,
 // o ajuste e neste arquivo.
 //
-// Credenciais do app (da Calutec, uma para todas as empresas): IFOOD_CLIENT_ID / IFOOD_CLIENT_SECRET.
+// Credenciais dos apps (da Calutec, iguais para todas as empresas), uma por ambiente; cada loja escolhe o seu:
+//   producao: IFOOD_CLIENT_ID / IFOOD_CLIENT_SECRET          teste: IFOOD_TESTE_CLIENT_ID / IFOOD_TESTE_CLIENT_SECRET
+// So a autenticacao muda entre os ambientes (o token ja identifica o app nas demais chamadas).
 // IFOOD_API_URL troca o endereco base (ex.: o simulador local, scripts/ifood-simulador.mjs).
 // Fluxo do app distribuido: userCode -> a loja autoriza no Portal do Parceiro -> authorizationCode -> tokens.
 const { requisicao, ErroPlataforma } = require('../http');
@@ -10,8 +12,19 @@ const teste = require('../testeSimulado');
 
 // Modo teste: o iFood e simulado dentro do servidor (integracoes/testeSimulado.js), sem credenciais e sem rede.
 const base = () => (process.env.IFOOD_API_URL || 'https://merchant-api.ifood.com.br').replace(/\/+$/, '');
-const credenciais = () => (teste.ativo() ? { clientId: 'teste', clientSecret: 'teste' } : { clientId: process.env.IFOOD_CLIENT_ID || '', clientSecret: process.env.IFOOD_CLIENT_SECRET || '' });
-const configurado = () => teste.ativo() || !!(process.env.IFOOD_CLIENT_ID && process.env.IFOOD_CLIENT_SECRET);
+const AMBIENTES = ['producao', 'teste'];
+const VARIAVEIS = { producao: ['IFOOD_CLIENT_ID', 'IFOOD_CLIENT_SECRET'], teste: ['IFOOD_TESTE_CLIENT_ID', 'IFOOD_TESTE_CLIENT_SECRET'] };
+function credenciais(ambiente = 'producao') {
+  if (teste.ativo()) return { clientId: 'teste', clientSecret: 'teste' };
+  const [id, segredo] = VARIAVEIS[ambiente] || VARIAVEIS.producao;
+  return { clientId: process.env[id] || '', clientSecret: process.env[segredo] || '' };
+}
+// Sem ambiente: ha algum app configurado.
+function configurado(ambiente) {
+  if (!ambiente) return AMBIENTES.some((a) => configurado(a));
+  const c = credenciais(ambiente);
+  return !!(c.clientId && c.clientSecret);
+}
 
 const CAMINHOS = {
   userCode: '/authentication/v1.0/oauth/userCode',
@@ -52,20 +65,20 @@ async function chamar(metodo, caminho, { token, ...opcoes } = {}) {
 }
 
 // ---------- autenticacao ----------
-async function gerarCodigoVinculo() {
-  const { clientId } = credenciais();
+async function gerarCodigoVinculo(ambiente) {
+  const { clientId } = credenciais(ambiente);
   const r = await chamar('POST', CAMINHOS.userCode, { form: { clientId } });
   return r.corpo; // { userCode, authorizationCodeVerifier, verificationUrl, verificationUrlComplete, expiresIn }
 }
 
-async function tokenPorCodigo(authorizationCode, authorizationCodeVerifier) {
-  const { clientId, clientSecret } = credenciais();
+async function tokenPorCodigo(authorizationCode, authorizationCodeVerifier, ambiente) {
+  const { clientId, clientSecret } = credenciais(ambiente);
   const r = await chamar('POST', CAMINHOS.token, { form: { grantType: 'authorization_code', clientId, clientSecret, authorizationCode, authorizationCodeVerifier } });
   return r.corpo; // { accessToken, refreshToken, expiresIn, type }
 }
 
-async function renovarToken(refreshToken) {
-  const { clientId, clientSecret } = credenciais();
+async function renovarToken(refreshToken, ambiente) {
+  const { clientId, clientSecret } = credenciais(ambiente);
   const r = await chamar('POST', CAMINHOS.token, { form: { grantType: 'refresh_token', clientId, clientSecret, refreshToken } });
   return r.corpo;
 }
@@ -183,6 +196,6 @@ async function rastrearEntrega(token, id) {
 module.exports = {
   cotarEntrega, criarEntrega, motivosCancelarEntrega, cancelarEntrega, rastrearEntrega,
   alterarDisponibilidade, catalogos, categorias, criarCategoria, salvarItem, alterarPrecos,
-  configurado, gerarCodigoVinculo, tokenPorCodigo, renovarToken, lojas, eventos, confirmarRecebimento, pedido,
+  AMBIENTES, configurado, gerarCodigoVinculo, tokenPorCodigo, renovarToken, lojas, eventos, confirmarRecebimento, pedido,
   confirmar, iniciarPreparo, prontoParaRetirada, despachar, motivosCancelamento, solicitarCancelamento, responderDisputa, CAMINHOS,
 };

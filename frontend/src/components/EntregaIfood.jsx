@@ -56,7 +56,7 @@ export function BlocoEntregaIfood({ pedido: p, onMudou }) {
     try {
       const prep = await api.get(`/integracoes/entregas/pedidos/${p.id}`);
       const rast = prep.entrega && ['alocado', 'indo_loja', 'na_loja', 'em_rota', 'no_destino'].includes(prep.entrega.status) ? await api.get(`/integracoes/entregas/pedidos/${p.id}/rastreio`) : prep.entrega;
-      setDados({ mapa: prep.mapa, entrega: rast, pode: prep.pode, motivo: prep.motivo });
+      setDados({ mapa: prep.mapa, entrega: rast, pode: prep.pode, motivo: prep.motivo, ambiente: prep.ambiente });
     } catch { setDados(null); }
   }, [p.id]);
   const mostra = !!e || podeChamarIfood(p);
@@ -91,6 +91,7 @@ export function BlocoEntregaIfood({ pedido: p, onMudou }) {
           {ent && ent.previsao_entrega && <div className="ped-linha"><span>Previsão de entrega</span><span>{dataHora(ent.previsao_entrega).slice(-5)}</span></div>}
           {e.codigo_entrega && <div className="ped-linha"><span>Código para o cliente</span><b>{e.codigo_entrega}</b></div>}
           {e.erro && <div className="form-hint" style={{ color: 'var(--warn)' }}>{e.erro}</div>}
+          {dados && dados.ambiente === 'teste' && !emTeste && <p className="form-hint" style={{ margin: 0, color: 'var(--warn)' }}>iFood em ambiente de teste: <b>nenhum entregador de verdade</b> vem buscar este pedido.</p>}
           {dados && ent && <MapaEntrega mapa={dados.mapa} entrega={ent} />}
           <div className="ent-acoes">
             {e.tracking_url && <a className="btn-link" href={e.tracking_url} target="_blank" rel="noreferrer">Abrir acompanhamento</a>}

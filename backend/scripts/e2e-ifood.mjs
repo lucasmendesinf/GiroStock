@@ -3,6 +3,7 @@
 // Uso (banco de DESENVOLVIMENTO recem-criado: npm run migrate && npm run seed):
 //   1) npm run ifood:simulador                       (porta 4999)
 //   2) API com IFOOD_API_URL=http://localhost:4999 IFOOD_CLIENT_ID=sim IFOOD_CLIENT_SECRET=sim IFOOD_POLLING_SEGUNDOS=2
+//      IFOOD_TESTE_CLIENT_ID=sim-teste IFOOD_TESTE_CLIENT_SECRET=sim-teste
 //   3) API_URL=http://localhost:3000 npm run test:e2e:ifood
 import 'dotenv/config';
 import pg from 'pg';
@@ -347,6 +348,47 @@ check('conectar de novo depois de desconectar: reaproveita a conexao e gera novo
 const rePortal = await api('GET', `/_sim/autorizar?userCode=${re.j.codigo}`, null, null, SIM);
 const reFim = await api('POST', `/integracoes/${INTEG}/concluir`, { codigo: rePortal.j.authorizationCode }, A);
 check('reconectado', reFim.s === 200 && reFim.j.status === 'conectado', reFim);
+
+console.log('\n# 8. Ambiente por loja: Teste / Producao');
+const linha = async () => (await prod.query(`SELECT * FROM integracoes_delivery WHERE id = $1`, [INTEG])).rows[0];
+const amb = (a) => api('POST', `/integracoes/${INTEG}/ambiente`, { ambiente: a }, A);
+const autorizar = async (r) => api('POST', `/integracoes/${INTEG}/concluir`, { codigo: (await api('GET', `/_sim/autorizar?userCode=${r.j.codigo}`, null, null, SIM)).j.authorizationCode }, A);
+// (a mesma conexao e reaproveitada em todas as trocas)
+const g = (await api('GET', '/integracoes', null, A)).j;
+check('servidor informa os dois apps; a conexão antiga fica em produção', g.ifood_ambientes.producao === true && g.ifood_ambientes.teste === true && g.integracoes.find((i) => i.id === INTEG).ambiente === 'producao', g);
+check('ambiente inválido -> 400', (await amb('homologacao')).s === 400);
+const abertos = async () => (await prod.query(
+  `SELECT o.id FROM pedidos_externos pe JOIN orders o ON o.id = pe.order_id WHERE pe.integracao_id = $1 AND o.status NOT IN ('finalizado', 'cancelado')`, [INTEG])).rows;
+const comAbertos = await amb('teste');
+check('com pedidos do iFood em andamento a troca é recusada e a loja segue conectada', (await abertos()).length > 0 && comAbertos.s === 409 && (await linha()).status === 'conectado', comAbertos);
+// encerra os pedidos das secoes anteriores e reconecta em producao
+await api('DELETE', `/integracoes/${INTEG}`, null, A);
+for (const o of await abertos()) await api('POST', `/orders/${o.id}/cancel`, { motivo: 'encerrando os testes' }, A);
+check('pedidos anteriores encerrados', (await abertos()).length === 0, await abertos());
+await autorizar(await api('POST', '/integracoes/ifood/conectar', { location_id: L.Lanchonete }, A));
+await api('PATCH', `/integracoes/${INTEG}`, { aceite_automatico: true }, A);
+await prod.query(`INSERT INTO ifood_disponibilidade (integracao_id, tipo, codigo, status) VALUES ($1, 'item', 'AMB-X', 'AVAILABLE') ON CONFLICT DO NOTHING`, [INTEG]);
+const paraTeste = await amb('teste');
+const l1 = await linha();
+check('trocar para teste desconecta, apaga tokens, loja do iFood e o que foi enviado ao cardápio',
+  paraTeste.s === 200 && l1.ambiente === 'teste' && l1.status === 'desconectado' && !l1.access_token_cript && !l1.merchant_id && !l1.aceite_automatico
+  && !(await prod.query(`SELECT 1 FROM ifood_disponibilidade WHERE integracao_id = $1`, [INTEG])).rows.length, l1);
+const rt = await api('POST', '/integracoes/ifood/conectar', { location_id: L.Lanchonete }, A);
+check('conectar usa o ambiente escolhido na loja, com o app de teste', rt.s === 201 && rt.j.ambiente === 'teste' && (await acoes()).filter((x) => x.acao === 'userCode').pop().clientId === 'sim-teste', rt);
+check('autorizado no ambiente de teste, com o app de teste', (await autorizar(rt)).s === 200 && (await acoes()).filter((x) => x.acao === 'token').pop().clientId === 'sim-teste');
+await prod.query(`UPDATE integracoes_delivery SET token_expira_em = now() - interval '1 minute' WHERE id = $1`, [INTEG]);
+await api('POST', `/integracoes/${INTEG}/sincronizar`, null, A);
+const ren = (await acoes()).filter((x) => x.acao === 'token' && x.grantType === 'refresh_token').pop();
+check('renovação do token também usa o app de teste', ren && ren.clientId === 'sim-teste', ren);
+const emAberto = await sim('POST', '/_sim/pedidos', { itens: [{ nome: 'Refri', codigo: 'PRD-0001', quantidade: 1, preco: 8 }] });
+const oAberto = await pedidoDoIfood(emAberto.j.id);
+const bloq = await amb('producao');
+check('com pedido em andamento não troca de ambiente (409)', !!oAberto && bloq.s === 409 && /em andamento/.test(bloq.j.erro) && (await linha()).status === 'conectado', bloq);
+await api('DELETE', `/integracoes/${INTEG}`, null, A);
+check('desconectado, cancela o pedido de teste aqui', (await api('POST', `/orders/${oAberto.id}/cancel`, { motivo: 'fim do teste' }, A)).s === 200);
+const paraProd = await api('POST', '/integracoes/ifood/conectar', { location_id: L.Lanchonete, ambiente: 'producao' }, A);
+check('conectar escolhendo produção usa o app de produção', paraProd.s === 201 && paraProd.j.ambiente === 'producao' && (await acoes()).filter((x) => x.acao === 'userCode').pop().clientId === 'sim' && (await linha()).modo_teste === false, paraProd);
+check('autorizado em produção', (await autorizar(paraProd)).s === 200 && (await linha()).status === 'conectado');
 await api('DELETE', `/integracoes/${INTEG}`, null, A);
 await api('PATCH', `/master/empresas/${empresa}`, { recursos: { delivery_apps: null } }, MAS);
 

@@ -1258,6 +1258,9 @@ body.suporte-leitura main .btn-primario, body.suporte-leitura main form button[t
 .ifood-card .ifood-loja { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .ifood-teste { flex: 1 1 100%; padding: 8px 10px; border-radius: 10px; border: 1px dashed var(--line); background: var(--panel-alt); }
 .ifood-teste-corpo { margin-top: 8px; display: grid; gap: 4px; max-width: 460px; }
+.card .ifood-ambiente { width: auto; flex-wrap: nowrap; }
+.card .ifood-ambiente button { padding: 5px 12px; font-size: 12px; }
+.card .ifood-ambiente button:disabled { opacity: .45; cursor: not-allowed; }
 .ifood-card-barra { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .ifood-card-barra input[type=search] { flex: 1 1 220px; }
 .ifood-card-tabela { max-height: 52vh; overflow: auto; }

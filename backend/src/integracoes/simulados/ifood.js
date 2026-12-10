@@ -211,10 +211,12 @@ async function atender(metodo, endereco, headers = {}, corpo = {}) {
       const userCode = crypto.randomBytes(3).toString('hex').toUpperCase();
       const verificador = crypto.randomBytes(16).toString('hex');
       codigos.set(userCode, { verificador });
+      acoes.push({ acao: 'userCode', clientId: b.clientId });
       return responder(200, { userCode, authorizationCodeVerifier: verificador, verificationUrl: `${BASE}/_sim/autorizar`, verificationUrlComplete: `${BASE}/_sim/autorizar?userCode=${userCode}`, expiresIn: 600 });
     }
     if (c === '/authentication/v1.0/oauth/token' && metodo === 'POST') {
       if (!b.clientId || !b.clientSecret) return responder(401, { error: { message: 'credenciais do app inválidas' } });
+      acoes.push({ acao: 'token', clientId: b.clientId, grantType: b.grantType });
       if (b.grantType === 'authorization_code') {
         const au = autorizacoes.get(b.authorizationCode);
         if (!au || au.verificador !== b.authorizationCodeVerifier) return responder(400, { error: { message: 'authorizationCode inválido' } });

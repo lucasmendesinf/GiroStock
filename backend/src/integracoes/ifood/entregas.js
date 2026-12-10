@@ -169,6 +169,7 @@ async function preparar(user, orderId) {
   const lat = ee && ee.lat != null ? ee.lat : o.entrega_lat !== null ? Number(o.entrega_lat) : null;
   const lng = ee && ee.lng != null ? ee.lng : o.entrega_lng !== null ? Number(o.entrega_lng) : null;
   return {
+    ambiente: integ ? integ.ambiente : null,
     pode: !podeChamar(o) && !!integ, motivo: podeChamar(o) || (integ ? null : 'conecte o iFood nesta loja (Lojas & PDVs) para usar os entregadores do iFood'),
     endereco_texto: o.endereco, endereco: { ...sugerido, lat, lng },
     pago: pagoAntes(o), forma_prevista: o.forma_pagamento_prevista, troco_para: o.troco_para === null ? null : Number(o.troco_para),

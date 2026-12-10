@@ -17,14 +17,47 @@ const { db, integracao, registrarErro, importar, cancelarLocal, pedidoExternoDoP
 const PLATAFORMA = 'ifood';
 const MARGEM_RENOVACAO_MS = 10 * 60 * 1000;
 
+const NOME_AMBIENTE = { producao: 'produção', teste: 'teste' };
+const semApp = (ambiente) => `o app do iFood de ${NOME_AMBIENTE[ambiente]} ainda não está configurado no servidor (${ambiente === 'teste' ? 'IFOOD_TESTE_CLIENT_ID/IFOOD_TESTE_CLIENT_SECRET' : 'IFOOD_CLIENT_ID/IFOOD_CLIENT_SECRET'})`;
+
+// ---------------------------------------------------------------- ambiente da loja (teste / producao)
+// Trocar de ambiente desconecta: os tokens, a loja do iFood e o cardapio enviado pertencem ao app anterior.
+async function trocarAmbiente(user, integ, ambiente) {
+  if (!api.AMBIENTES.includes(ambiente)) throw new HttpError(400, 'ambiente inválido: use "teste" ou "producao"');
+  if (integ.plataforma !== PLATAFORMA) throw new HttpError(409, 'a escolha de ambiente é só do iFood');
+  if (integ.ambiente === ambiente) return { ambiente, mudou: false };
+  const aberto = (await db().query(
+    `SELECT (SELECT count(*) FROM pedidos_externos pe JOIN orders o ON o.id = pe.order_id
+               WHERE pe.integracao_id = $1 AND o.status NOT IN ('finalizado', 'cancelado'))::int AS pedidos,
+            (SELECT count(*) FROM entregas_ifood e JOIN orders o ON o.id = e.order_id
+               WHERE e.integracao_id = $1 AND o.status NOT IN ('finalizado', 'cancelado') AND e.status NOT IN ('entregue', 'cancelada', 'falhou'))::int AS entregas`, [integ.id]
+  )).rows[0];
+  if (aberto.pedidos + aberto.entregas > 0) {
+    throw new HttpError(409, `finalize ou cancele antes os pedidos em andamento do iFood nesta loja (${aberto.pedidos + aberto.entregas}): depois da troca eles não conversam mais com o iFood`);
+  }
+  await db().query(
+    `UPDATE integracoes_delivery SET ambiente = $2, status = 'desconectado', merchant_id = NULL, merchant_nome = NULL, lojas_disponiveis = NULL,
+            access_token_cript = NULL, refresh_token_cript = NULL, verificador_token_cript = NULL, token_expira_em = NULL,
+            codigo_vinculo = NULL, codigo_vinculo_expira_em = NULL, cardapio_enviado_em = NULL, aceite_automatico = false,
+            modo_teste = false, ultimo_polling_em = NULL, ultimo_erro = NULL, atualizado_em = now() WHERE id = $1`, [integ.id, ambiente]
+  );
+  for (const tabela of ['ifood_cardapio', 'ifood_categorias', 'ifood_disponibilidade']) {
+    await db().query(`DELETE FROM ${tabela} WHERE integracao_id = $1`, [integ.id]);
+  }
+  await logAudit(db(), { tenantId: user.tenantId, usuarioId: user.id, acao: 'ifood_trocar_ambiente', recurso: 'integracoes_delivery', recursoId: integ.id, detalhes: { de: integ.ambiente, para: ambiente, merchant_id: integ.merchant_id } });
+  return { ambiente, mudou: true };
+}
+
 // ---------------------------------------------------------------- token
 async function tokenDa(integ) {
   if (!integ.access_token_cript) throw new HttpError(409, 'iFood não conectado nesta loja');
   const expira = integ.token_expira_em ? new Date(integ.token_expira_em).getTime() : 0;
   if (expira - Date.now() > MARGEM_RENOVACAO_MS) return decifrar(integ.access_token_cript);
   if (!integ.refresh_token_cript) return decifrar(integ.access_token_cript);
+  // sem o app do ambiente no servidor nao ha como renovar (e a loja nao precisa autorizar de novo por isso)
+  if (!api.configurado(integ.ambiente)) throw new HttpError(503, semApp(integ.ambiente));
   try {
-    const t = await api.renovarToken(decifrar(integ.refresh_token_cript));
+    const t = await api.renovarToken(decifrar(integ.refresh_token_cript), integ.ambiente);
     await salvarTokens(integ.id, t);
     integ.access_token_cript = cifrar(t.accessToken);
     integ.token_expira_em = new Date(Date.now() + Number(t.expiresIn || 21600) * 1000);
@@ -46,14 +79,19 @@ async function salvarTokens(id, t) {
 }
 
 // ---------------------------------------------------------------- conexao da loja
-async function iniciarConexao(user, locationId) {
+async function iniciarConexao(user, locationId, pedido) {
+  if (pedido !== undefined && !api.AMBIENTES.includes(pedido)) throw new HttpError(400, 'ambiente inválido: use "teste" ou "producao"');
   if (!api.configurado()) throw new HttpError(503, 'integração com o iFood ainda não configurada no servidor (IFOOD_CLIENT_ID/IFOOD_CLIENT_SECRET)');
   const loja = await db().query(`SELECT id, nome, ativo FROM locations WHERE id = $1 AND tenant_id = $2`, [locationId, user.tenantId]);
   if (loja.rows.length === 0) throw new HttpError(404, 'loja não encontrada');
   if (!loja.rows[0].ativo) throw new HttpError(400, 'esta loja está inativa');
-  const atual = await db().query(`SELECT id, status FROM integracoes_delivery WHERE location_id = $1 AND plataforma = $2`, [locationId, PLATAFORMA]);
+  const atual = await db().query(`SELECT * FROM integracoes_delivery WHERE location_id = $1 AND plataforma = $2`, [locationId, PLATAFORMA]);
   if (atual.rows[0] && atual.rows[0].status === 'conectado') throw new HttpError(409, 'o iFood já está conectado nesta loja');
-  const c = await api.gerarCodigoVinculo();
+  // ambiente: o pedido agora; senao o que a loja ja usava; senao o que o servidor tem configurado
+  const ambiente = pedido || (atual.rows[0] ? atual.rows[0].ambiente : api.configurado('producao') ? 'producao' : 'teste');
+  if (!api.configurado(ambiente)) throw new HttpError(503, semApp(ambiente));
+  if (atual.rows[0]) await trocarAmbiente(user, atual.rows[0], ambiente);
+  const c = await api.gerarCodigoVinculo(ambiente);
   const valores = [user.tenantId, locationId, c.userCode, cifrar(c.authorizationCodeVerifier), String(Number(c.expiresIn || 600)), user.id];
   const { rows } = atual.rows[0]
     ? await db().query(
@@ -63,8 +101,9 @@ async function iniciarConexao(user, locationId) {
     : await db().query(
       `INSERT INTO integracoes_delivery (tenant_id, location_id, plataforma, status, codigo_vinculo, verificador_token_cript, codigo_vinculo_expira_em, criado_por)
        VALUES ($1, $2, 'ifood', 'aguardando_codigo', $3, $4, now() + ($5 || ' seconds')::interval, $6) RETURNING id`, valores);
-  await logAudit(db(), { tenantId: user.tenantId, usuarioId: user.id, acao: 'ifood_conectar_iniciar', recurso: 'integracoes_delivery', recursoId: rows[0].id, detalhes: { loja: loja.rows[0].nome } });
-  return { id: rows[0].id, codigo: c.userCode, link: c.verificationUrlComplete || c.verificationUrl, expira_em_segundos: Number(c.expiresIn || 600) };
+  await db().query(`UPDATE integracoes_delivery SET ambiente = $2 WHERE id = $1`, [rows[0].id, ambiente]);
+  await logAudit(db(), { tenantId: user.tenantId, usuarioId: user.id, acao: 'ifood_conectar_iniciar', recurso: 'integracoes_delivery', recursoId: rows[0].id, detalhes: { loja: loja.rows[0].nome, ambiente } });
+  return { id: rows[0].id, ambiente, codigo: c.userCode, link: c.verificationUrlComplete || c.verificationUrl, expira_em_segundos: Number(c.expiresIn || 600) };
 }
 
 // A loja autorizou no Portal do Parceiro e colou o codigo de autorizacao: troca por tokens e descobre a loja do iFood.
@@ -75,7 +114,7 @@ async function concluirConexao(user, id, codigoAutorizacao) {
   if (codigo.length < 4) throw new HttpError(400, 'cole o código de autorização que o Portal do Parceiro mostrou');
   let t;
   try {
-    t = await api.tokenPorCodigo(codigo, decifrar(integ.verificador_token_cript));
+    t = await api.tokenPorCodigo(codigo, decifrar(integ.verificador_token_cript), integ.ambiente);
   } catch (err) {
     if (err.status >= 400 && err.status < 500) throw new HttpError(400, 'código de autorização inválido ou expirado: gere um novo vínculo e tente de novo');
     throw err;
@@ -461,7 +500,7 @@ const produtosDosItens = (client, tenantId, itens) => comum.produtosDosItens(cli
 
 module.exports = {
   tokenDa, mapear, confirmarPedido: confirmarNoIfood,
-  iniciarConexao, concluirConexao, escolherLoja, desconectar, sincronizar, cicloGeral, iniciarPolling, integracao,
+  iniciarConexao, trocarAmbiente, concluirConexao, escolherLoja, desconectar, sincronizar, cicloGeral, iniciarPolling, integracao,
   aoMudarStatus, pedidoExternoDoPedido, pedidoExterno, aceitar, motivos, solicitarCancelamento, responderDisputa, vincular,
   importar, produtosDosItens, PLATAFORMA, atualizarDisponibilidade, listaDisponibilidade, enviarCardapio, listaCardapio, atualizarPrecos,
 };

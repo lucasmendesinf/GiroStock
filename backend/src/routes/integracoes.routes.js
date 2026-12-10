@@ -12,6 +12,7 @@ const ifood = require('../integracoes/ifood/servico');
 const api = require('../integracoes/ifood/api');
 const api99 = require('../integracoes/food99/api');
 const comum = require('../integracoes/comum');
+const guardadas = require('../services/credenciaisDelivery');
 
 const router = express.Router();
 // Modo teste: o iFood e simulado dentro do servidor (integracoes/testeSimulado.js); a 99Food ainda nao tem simulacao.
@@ -27,10 +28,11 @@ const STATUS_PUBLICO = 'id, location_id, plataforma, status, merchant_id, mercha
 
 // ---------- conexoes por loja ----------
 router.get('/integracoes', configuracoes, async (req, res) => {
+  await guardadas.atualizar();
   const { rows } = await db.query(`SELECT ${STATUS_PUBLICO} FROM integracoes_delivery WHERE tenant_id = $1 ORDER BY criado_em`, [req.user.tenantId]);
   res.json({
     ifood_configurado: api.configurado(), ifood_ambientes: Object.fromEntries(api.AMBIENTES.map((a) => [a, api.configurado(a)])),
-    food99_configurado: api99.configurado(), integracoes: rows,
+    food99_configurado: api99.configurado(), food99_ambientes: Object.fromEntries(comum.AMBIENTES.map((a) => [a, api99.configurado(a)])), integracoes: rows,
   });
 });
 
@@ -51,11 +53,11 @@ router.post('/integracoes/:id/loja', configuracoes, async (req, res) => {
   res.json(await ifood.escolherLoja(req.user, req.params.id, String((req.body || {}).merchant_id || '')));
 });
 
-// iFood: trocar o ambiente da loja (teste / producao). Desconecta; depois e so conectar de novo.
+// Trocar o ambiente da loja (teste / producao). Desconecta; depois e so conectar de novo.
 router.post('/integracoes/:id/ambiente', configuracoes, async (req, res) => {
   const integ = await comum.integracao(req.params.id, req.user.tenantId);
-  assertLocationAccess(req.user, integ.location_id, 'trocar o ambiente do iFood desta loja');
-  res.json(await ifood.trocarAmbiente(req.user, integ, (req.body || {}).ambiente));
+  assertLocationAccess(req.user, integ.location_id, `trocar o ambiente do ${comum.NOME[integ.plataforma]} desta loja`);
+  res.json(await comum.trocarAmbiente(req.user, integ, (req.body || {}).ambiente));
 });
 
 router.patch('/integracoes/:id', configuracoes, async (req, res) => {

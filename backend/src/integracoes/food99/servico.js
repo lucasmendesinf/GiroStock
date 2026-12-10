@@ -5,6 +5,7 @@ const api = require('./api');
 const { pedidoDo99 } = require('./mapear');
 const { cifrar, decifrar } = require('../../services/totp');
 const comum = require('../comum');
+const guardadas = require('../../services/credenciaisDelivery');
 const { logAudit } = require('../../utils/audit');
 const { HttpError } = require('../../utils/http');
 const { ErroPlataforma } = require('../http');
@@ -21,7 +22,7 @@ async function tokenDa(integ, { forcar = false } = {}) {
   const expira = integ.token_expira_em ? new Date(integ.token_expira_em).getTime() : 0;
   if (!forcar && integ.access_token_cript && expira - Date.now() > MARGEM_RENOVACAO_MS) return decifrar(integ.access_token_cript);
   try {
-    const t = await api.tokenDaLoja(integ.merchant_id);
+    const t = await api.tokenDaLoja(integ.merchant_id, integ.ambiente);
     await db().query(`UPDATE integracoes_delivery SET access_token_cript = $2, token_expira_em = $3, atualizado_em = now() WHERE id = $1`, [integ.id, cifrar(t.token), t.expira_em]);
     integ.access_token_cript = cifrar(t.token);
     integ.token_expira_em = t.expira_em;
@@ -36,13 +37,18 @@ async function tokenDa(integ, { forcar = false } = {}) {
 }
 
 // ---------------------------------------------------------------- conexao da loja
-async function iniciarConexao(user, locationId) {
-  if (!api.configurado()) throw new HttpError(503, 'integração com a 99Food ainda não configurada no servidor (FOOD99_APP_ID/FOOD99_APP_SECRET)');
+async function iniciarConexao(user, locationId, pedido) {
+  if (pedido !== undefined && !comum.AMBIENTES.includes(pedido)) throw new HttpError(400, 'ambiente inválido: use "teste" ou "producao"');
+  await guardadas.atualizar();
+  if (!api.configurado()) throw new HttpError(503, 'integração com a 99Food ainda não configurada: cadastre o app no painel Master > Configurações');
   const loja = await db().query(`SELECT id, nome, ativo FROM locations WHERE id = $1 AND tenant_id = $2`, [locationId, user.tenantId]);
   if (loja.rows.length === 0) throw new HttpError(404, 'loja não encontrada');
   if (!loja.rows[0].ativo) throw new HttpError(400, 'esta loja está inativa');
-  const atual = await db().query(`SELECT id, status FROM integracoes_delivery WHERE location_id = $1 AND plataforma = $2`, [locationId, PLATAFORMA]);
+  const atual = await db().query(`SELECT * FROM integracoes_delivery WHERE location_id = $1 AND plataforma = $2`, [locationId, PLATAFORMA]);
   if (atual.rows[0] && atual.rows[0].status === 'conectado') throw new HttpError(409, 'a 99Food já está conectada nesta loja');
+  const ambiente = pedido || (atual.rows[0] ? atual.rows[0].ambiente : api.configurado('producao') ? 'producao' : 'teste');
+  if (!api.configurado(ambiente)) throw new HttpError(503, `o app da 99Food de ${ambiente === 'teste' ? 'teste' : 'produção'} ainda não está cadastrado (painel Master > Configurações)`);
+  if (atual.rows[0]) await comum.trocarAmbiente(user, atual.rows[0], ambiente);
   const appShopId = appShopIdDa(locationId);
   const { rows } = atual.rows[0]
     ? await db().query(
@@ -51,8 +57,9 @@ async function iniciarConexao(user, locationId) {
     : await db().query(
       `INSERT INTO integracoes_delivery (tenant_id, location_id, plataforma, status, merchant_id, codigo_vinculo, criado_por)
        VALUES ($1, $2, '99food', 'aguardando_codigo', $3, $3, $4) RETURNING id`, [user.tenantId, locationId, appShopId, user.id]);
+  await db().query(`UPDATE integracoes_delivery SET ambiente = $2 WHERE id = $1`, [rows[0].id, ambiente]);
   await logAudit(db(), { tenantId: user.tenantId, usuarioId: user.id, acao: '99food_conectar_iniciar', recurso: 'integracoes_delivery', recursoId: rows[0].id, detalhes: { loja: loja.rows[0].nome, app_shop_id: appShopId } });
-  return { id: rows[0].id, plataforma: PLATAFORMA, codigo: appShopId };
+  return { id: rows[0].id, plataforma: PLATAFORMA, ambiente, codigo: appShopId };
 }
 
 // A loja autorizou o app no portal da 99Food com o codigo: confere pedindo o token da loja.
@@ -89,8 +96,10 @@ async function sincronizar(integ) {
 
 // ---------------------------------------------------------------- webhook
 // Assinatura: header didi-header-sign = md5(corpo bruto + app_secret), em hexadecimal.
-function assinaturaValida(corpoBruto, assinatura) {
-  const { appSecret } = api.credenciais();
+function assinaturaValida(corpoBruto, assinatura, ambiente) {
+  // sem ambiente: vale se bater com algum app configurado (depois confere com o ambiente da loja)
+  if (!ambiente) return comum.AMBIENTES.some((a) => assinaturaValida(corpoBruto, assinatura, a));
+  const { appSecret } = api.credenciais(ambiente);
   if (!appSecret || !assinatura) return false;
   const esperado = crypto.createHash('md5').update(Buffer.concat([Buffer.from(corpoBruto), Buffer.from(appSecret)])).digest('hex');
   const a = Buffer.from(String(assinatura).trim().toLowerCase());
@@ -113,6 +122,7 @@ function lerEvento(corpo) {
 
 // Um evento da 99Food. Devolve { ok, motivo? }. Falha (excecao) = responder erro, e a 99Food manda de novo.
 async function receberWebhook(corpoBruto, assinatura) {
+  await guardadas.atualizar();
   if (!api.configurado()) throw new HttpError(503, '99Food não configurada no servidor');
   if (!assinaturaValida(corpoBruto, assinatura)) throw new HttpError(401, 'assinatura inválida');
   const ev = lerEvento(api.jsonSeguro(Buffer.from(corpoBruto).toString('utf8')));
@@ -126,6 +136,8 @@ async function receberWebhook(corpoBruto, assinatura) {
     )).rows[0];
   }
   if (!integ || integ.status === 'desconectado') return { ok: true, motivo: 'loja não conectada no GiroStock' };
+  // o aviso precisa vir assinado pelo app do ambiente desta loja (o de teste nao vale para loja em producao)
+  if (!assinaturaValida(corpoBruto, assinatura, integ.ambiente)) throw new HttpError(401, 'assinatura inválida');
   // Modulo desligado: recusa (a 99Food reenvia; se ligar de novo a tempo, o pedido entra).
   if (!(await comum.moduloLigado(integ.tenant_id))) throw new HttpError(409, 'módulo iFood e 99Food desligado para esta empresa');
   try {

@@ -8,45 +8,18 @@ const comum = require('../comum');
 const { logAudit } = require('../../utils/audit');
 const { HttpError } = require('../../utils/http');
 const { ErroPlataforma } = require('../http');
+const guardadas = require('../../services/credenciaisDelivery');
 const { reservadosDaLoja } = require('../../utils/reservas');
 const { unidadesDisponiveis } = require('../../services/consumo');
 const crypto = require('crypto');
 const precos = require('../../services/precos');
 
-const { db, integracao, registrarErro, importar, cancelarLocal, pedidoExternoDoPedido, pedidoExterno, vincular } = comum;
+const { db, integracao, registrarErro, importar, cancelarLocal, pedidoExternoDoPedido, pedidoExterno, vincular, trocarAmbiente } = comum;
 const PLATAFORMA = 'ifood';
 const MARGEM_RENOVACAO_MS = 10 * 60 * 1000;
 
 const NOME_AMBIENTE = { producao: 'produção', teste: 'teste' };
-const semApp = (ambiente) => `o app do iFood de ${NOME_AMBIENTE[ambiente]} ainda não está configurado no servidor (${ambiente === 'teste' ? 'IFOOD_TESTE_CLIENT_ID/IFOOD_TESTE_CLIENT_SECRET' : 'IFOOD_CLIENT_ID/IFOOD_CLIENT_SECRET'})`;
-
-// ---------------------------------------------------------------- ambiente da loja (teste / producao)
-// Trocar de ambiente desconecta: os tokens, a loja do iFood e o cardapio enviado pertencem ao app anterior.
-async function trocarAmbiente(user, integ, ambiente) {
-  if (!api.AMBIENTES.includes(ambiente)) throw new HttpError(400, 'ambiente inválido: use "teste" ou "producao"');
-  if (integ.plataforma !== PLATAFORMA) throw new HttpError(409, 'a escolha de ambiente é só do iFood');
-  if (integ.ambiente === ambiente) return { ambiente, mudou: false };
-  const aberto = (await db().query(
-    `SELECT (SELECT count(*) FROM pedidos_externos pe JOIN orders o ON o.id = pe.order_id
-               WHERE pe.integracao_id = $1 AND o.status NOT IN ('finalizado', 'cancelado'))::int AS pedidos,
-            (SELECT count(*) FROM entregas_ifood e JOIN orders o ON o.id = e.order_id
-               WHERE e.integracao_id = $1 AND o.status NOT IN ('finalizado', 'cancelado') AND e.status NOT IN ('entregue', 'cancelada', 'falhou'))::int AS entregas`, [integ.id]
-  )).rows[0];
-  if (aberto.pedidos + aberto.entregas > 0) {
-    throw new HttpError(409, `finalize ou cancele antes os pedidos em andamento do iFood nesta loja (${aberto.pedidos + aberto.entregas}): depois da troca eles não conversam mais com o iFood`);
-  }
-  await db().query(
-    `UPDATE integracoes_delivery SET ambiente = $2, status = 'desconectado', merchant_id = NULL, merchant_nome = NULL, lojas_disponiveis = NULL,
-            access_token_cript = NULL, refresh_token_cript = NULL, verificador_token_cript = NULL, token_expira_em = NULL,
-            codigo_vinculo = NULL, codigo_vinculo_expira_em = NULL, cardapio_enviado_em = NULL, aceite_automatico = false,
-            modo_teste = false, ultimo_polling_em = NULL, ultimo_erro = NULL, atualizado_em = now() WHERE id = $1`, [integ.id, ambiente]
-  );
-  for (const tabela of ['ifood_cardapio', 'ifood_categorias', 'ifood_disponibilidade']) {
-    await db().query(`DELETE FROM ${tabela} WHERE integracao_id = $1`, [integ.id]);
-  }
-  await logAudit(db(), { tenantId: user.tenantId, usuarioId: user.id, acao: 'ifood_trocar_ambiente', recurso: 'integracoes_delivery', recursoId: integ.id, detalhes: { de: integ.ambiente, para: ambiente, merchant_id: integ.merchant_id } });
-  return { ambiente, mudou: true };
-}
+const semApp = (ambiente) => `o app do iFood de ${NOME_AMBIENTE[ambiente]} ainda não está cadastrado (painel Master > Configurações)`;
 
 // ---------------------------------------------------------------- token
 async function tokenDa(integ) {
@@ -54,6 +27,7 @@ async function tokenDa(integ) {
   const expira = integ.token_expira_em ? new Date(integ.token_expira_em).getTime() : 0;
   if (expira - Date.now() > MARGEM_RENOVACAO_MS) return decifrar(integ.access_token_cript);
   if (!integ.refresh_token_cript) return decifrar(integ.access_token_cript);
+  await guardadas.atualizar();
   // sem o app do ambiente no servidor nao ha como renovar (e a loja nao precisa autorizar de novo por isso)
   if (!api.configurado(integ.ambiente)) throw new HttpError(503, semApp(integ.ambiente));
   try {
@@ -81,7 +55,8 @@ async function salvarTokens(id, t) {
 // ---------------------------------------------------------------- conexao da loja
 async function iniciarConexao(user, locationId, pedido) {
   if (pedido !== undefined && !api.AMBIENTES.includes(pedido)) throw new HttpError(400, 'ambiente inválido: use "teste" ou "producao"');
-  if (!api.configurado()) throw new HttpError(503, 'integração com o iFood ainda não configurada no servidor (IFOOD_CLIENT_ID/IFOOD_CLIENT_SECRET)');
+  await guardadas.atualizar();
+  if (!api.configurado()) throw new HttpError(503, 'integração com o iFood ainda não configurada: cadastre o app no painel Master > Configurações');
   const loja = await db().query(`SELECT id, nome, ativo FROM locations WHERE id = $1 AND tenant_id = $2`, [locationId, user.tenantId]);
   if (loja.rows.length === 0) throw new HttpError(404, 'loja não encontrada');
   if (!loja.rows[0].ativo) throw new HttpError(400, 'esta loja está inativa');
@@ -409,6 +384,7 @@ async function atualizarPrecos(integ) {
 const rodando = {}; // um por banco (producao / teste)
 async function cicloGeral() {
   const ctx = require('../testeSimulado').ativo() ? 't' : 'p';
+  await guardadas.atualizar();
   if (rodando[ctx] || !api.configurado()) return;
   rodando[ctx] = true;
   try {

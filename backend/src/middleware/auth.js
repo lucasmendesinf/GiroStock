@@ -7,8 +7,20 @@ const config = require('../services/config');
 const suporte = require('../services/suporte');
 const suporteTeste = require('../services/suporteTeste');
 const contextoSuporte = require('../utils/contextoSuporte');
-const { verificar: verificarSuporte } = require('../config/suporteBloqueios');
+const { verificar: verificarSuporte, acaoSoEmTeste } = require('../config/suporteBloqueios');
 const { dadosDaEmpresa, efetivos, aplicarRecursos } = require('../utils/limites');
+
+// Suporte: a acao envolve uma conexao de delivery em ambiente de TESTE desta empresa?
+const SQL_EM_TESTE = {
+  conexao: `SELECT 1 FROM integracoes_delivery i WHERE i.id = $1 AND i.tenant_id = $2`,
+  pedidoExterno: `SELECT 1 FROM pedidos_externos pe JOIN integracoes_delivery i ON i.id = pe.integracao_id WHERE pe.id = $1 AND pe.tenant_id = $2`,
+  pedido: `SELECT 1 FROM pedidos_externos pe JOIN integracoes_delivery i ON i.id = pe.integracao_id WHERE pe.order_id = $1 AND pe.tenant_id = $2`,
+  pedidoDaEntrega: `SELECT 1 FROM orders o JOIN integracoes_delivery i ON i.location_id = o.location_id AND i.tenant_id = o.tenant_id WHERE o.id = $1 AND o.tenant_id = $2 AND i.plataforma = 'ifood'`,
+};
+async function iFoodEmTeste(db, tenantId, { tipo, id }) {
+  const { rows } = await db.query(`${SQL_EM_TESTE[tipo]} AND i.ambiente = 'teste'`, [id, tenantId]);
+  return rows.length > 0;
+}
 
 // Valida o token e recarrega o usuario do banco a cada requisicao: assim um usuario
 // desativado perde o acesso na hora, e mudancas de perfil/local valem sem novo login.
@@ -82,7 +94,12 @@ async function authRequired(req, res, next) {
     const { sessao, empresa: emp } = ativa;
     const modulosEmp = efetivos(emp).recursos;
     const caminho = req.originalUrl.split('?')[0].replace(/^\/api/, '');
-    const bloqueio = verificarSuporte(req.method, caminho, sessao.edicao);
+    let bloqueio = verificarSuporte(req.method, caminho, sessao.edicao);
+    const acao = bloqueio && sessao.edicao && req.method === 'POST' ? acaoSoEmTeste(caminho) : null;
+    if (acao) {
+      bloqueio = (await iFoodEmTeste(prod, sessao.tenant_id, acao)) ? null
+        : 'No suporte, esta ação só é permitida com o iFood da loja no ambiente de Teste.';
+    }
     if (bloqueio) return res.status(403).json({ erro: bloqueio, suporte: true });
     req.user = {
       ...req.user,

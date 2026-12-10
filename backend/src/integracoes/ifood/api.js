@@ -1,7 +1,8 @@
 // Cliente da API do iFood (Merchant API). Todos os caminhos ficam aqui: se a homologacao apontar diferenca,
 // o ajuste e neste arquivo.
 //
-// Credenciais dos apps (da Calutec, iguais para todas as empresas), uma por ambiente; cada loja escolhe o seu:
+// Credenciais dos apps (da Calutec, iguais para todas as empresas), uma por ambiente; cada loja escolhe o seu.
+// Cadastradas no painel Master (services/credenciaisDelivery.js); sem cadastro, valem as variaveis
 //   producao: IFOOD_CLIENT_ID / IFOOD_CLIENT_SECRET          teste: IFOOD_TESTE_CLIENT_ID / IFOOD_TESTE_CLIENT_SECRET
 // So a autenticacao muda entre os ambientes (o token ja identifica o app nas demais chamadas).
 // IFOOD_API_URL troca o endereco base (ex.: o simulador local, scripts/ifood-simulador.mjs).
@@ -9,15 +10,15 @@
 const { requisicao, ErroPlataforma } = require('../http');
 
 const teste = require('../testeSimulado');
+const guardadas = require('../../services/credenciaisDelivery');
 
 // Modo teste: o iFood e simulado dentro do servidor (integracoes/testeSimulado.js), sem credenciais e sem rede.
 const base = () => (process.env.IFOOD_API_URL || 'https://merchant-api.ifood.com.br').replace(/\/+$/, '');
 const AMBIENTES = ['producao', 'teste'];
-const VARIAVEIS = { producao: ['IFOOD_CLIENT_ID', 'IFOOD_CLIENT_SECRET'], teste: ['IFOOD_TESTE_CLIENT_ID', 'IFOOD_TESTE_CLIENT_SECRET'] };
 function credenciais(ambiente = 'producao') {
   if (teste.ativo()) return { clientId: 'teste', clientSecret: 'teste' };
-  const [id, segredo] = VARIAVEIS[ambiente] || VARIAVEIS.producao;
-  return { clientId: process.env[id] || '', clientSecret: process.env[segredo] || '' };
+  const c = guardadas.obter('ifood', ambiente);
+  return { clientId: c.id, clientSecret: c.segredo };
 }
 // Sem ambiente: ha algum app configurado.
 function configurado(ambiente) {
@@ -66,18 +67,21 @@ async function chamar(metodo, caminho, { token, ...opcoes } = {}) {
 
 // ---------- autenticacao ----------
 async function gerarCodigoVinculo(ambiente) {
+  await guardadas.atualizar();
   const { clientId } = credenciais(ambiente);
   const r = await chamar('POST', CAMINHOS.userCode, { form: { clientId } });
   return r.corpo; // { userCode, authorizationCodeVerifier, verificationUrl, verificationUrlComplete, expiresIn }
 }
 
 async function tokenPorCodigo(authorizationCode, authorizationCodeVerifier, ambiente) {
+  await guardadas.atualizar();
   const { clientId, clientSecret } = credenciais(ambiente);
   const r = await chamar('POST', CAMINHOS.token, { form: { grantType: 'authorization_code', clientId, clientSecret, authorizationCode, authorizationCodeVerifier } });
   return r.corpo; // { accessToken, refreshToken, expiresIn, type }
 }
 
 async function renovarToken(refreshToken, ambiente) {
+  await guardadas.atualizar();
   const { clientId, clientSecret } = credenciais(ambiente);
   const r = await chamar('POST', CAMINHOS.token, { form: { grantType: 'refresh_token', clientId, clientSecret, refreshToken } });
   return r.corpo;

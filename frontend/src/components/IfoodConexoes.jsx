@@ -75,7 +75,7 @@ export default function IfoodConexoes({ lojas }) {
       <div className="ped-head" style={{ margin: '0 0 6px' }}><h3 style={{ margin: 0 }}><span className="ped-tag ifood">iFood</span> Receber pedidos do iFood</h3></div>
       <p className="form-hint" style={{ marginTop: 0 }}>Os pedidos do iFood entram sozinhos na tela <b>Pedidos</b> da loja conectada (verificação a cada 30 segundos), reservam o estoque e o aceite, o preparo, a entrega e os cancelamentos ficam sincronizados com o iFood.</p>
       {emTeste && <div className="ped-nota" style={{ borderColor: 'var(--warn)' }}>🧪 <b>Modo teste: iFood simulado.</b> Conecte com um clique, gere pedidos de teste na tela Pedidos e chame o entregador: nada vai para o iFood de verdade.</div>}
-      {!dados.ifood_configurado && <div className="ped-nota" style={{ borderColor: 'var(--warn)' }}>A integração ainda não foi ativada no servidor (aguardando as credenciais do app no Portal do Desenvolvedor iFood).</div>}
+      {!dados.ifood_configurado && <div className="ped-nota" style={{ borderColor: 'var(--warn)' }}>A integração ainda não foi ativada (aguardando o cadastro do app do iFood pela plataforma).</div>}
       {lojas.filter((l) => l.ativo).map((l) => {
         const i = porLoja[l.id];
         const [cor, rot] = ROTULO[i ? i.status : 'desconectado'];

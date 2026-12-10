@@ -45,6 +45,18 @@ const decodificar = (tok) => JSON.parse(Buffer.from(tok.split('.')[1], 'base64ur
 // ---------- preparo ----------
 const mk = spawnSync('node', ['scripts/master.js'], { cwd: raiz, env: { ...process.env, MASTER_EMAIL: EMAIL_MASTER, MASTER_PASSWORD: SENHA_MASTER, MASTER_NOME: 'E2E M4 Master' }, encoding: 'utf8' });
 check('Master e2e criado/atualizado por script', mk.status === 0, mk.stderr);
+// regras do suporte para o iFood (funcao pura)
+const { verificar, acaoSoEmTeste } = createRequire(import.meta.url)('../src/config/suporteBloqueios');
+const ID = '3fd11be2-98d3-4b74-b72c-29d3e9c488a8';
+const conexao = [['POST', '/integracoes/ifood/conectar'], ['POST', `/integracoes/${ID}/concluir`], ['POST', `/integracoes/${ID}/loja`], ['POST', `/integracoes/${ID}/ambiente`], ['POST', `/integracoes/${ID}/sincronizar`], ['PATCH', `/integracoes/${ID}`]];
+check('suporte com edição: pode conectar e configurar o iFood', conexao.every(([m, c]) => verificar(m, c, true) === null), conexao.map(([m, c]) => verificar(m, c, true)));
+check('suporte somente leitura: não conecta o iFood', conexao.every(([m, c]) => /somente leitura/.test(verificar(m, c, false) || '')));
+const outros = [['DELETE', `/integracoes/${ID}`], ['POST', '/integracoes/99food/conectar'], ['POST', '/whatsapp/conectar'], ['POST', '/whatsapp/teste'], ['PUT', '/whatsapp/avisos'], ['POST', `/fiscal/lojas/${ID}/testar`], ['POST', '/loja-virtual/envio/simular']];
+check('suporte com edição: os demais testes de integração também passam', outros.every(([m, c]) => verificar(m, c, true) === null), outros.map(([m, c]) => verificar(m, c, true)));
+const soTeste = [`/integracoes/${ID}/cardapio/enviar`, `/integracoes/${ID}/disponibilidade/enviar`, `/integracoes/pedidos/${ID}/aceitar`, `/integracoes/pedidos/${ID}/cancelar`, `/integracoes/entregas/pedidos/${ID}/chamar`, `/orders/${ID}/status`];
+check('cardápio, pedidos e entregador dependem do ambiente de teste (o banco decide)', soTeste.every((c) => !!verificar('POST', c, true) && acaoSoEmTeste(c)?.id === ID), soTeste.map((c) => acaoSoEmTeste(c)));
+check('campanhas, contas de pagamento, nota fiscal, venda e cancelamento seguem bloqueados',
+  [['POST', '/whatsapp/campanhas'], ['PUT', '/loja-virtual/mercadopago'], ['POST', '/fiscal/nfce'], ['POST', '/sales'], ['POST', `/orders/${ID}/cancel`], ['POST', '/orders']].every(([m, c]) => !!verificar(m, c, true) && !acaoSoEmTeste(c)));
 let { token: MAS, segredo } = await masterComSegredo(B, EMAIL_MASTER, SENHA_MASTER);
 check('login do Master (com 2FA)', !!MAS);
 const master = (await prod.query(`SELECT id, tenant_id FROM users WHERE lower(email::text) = $1`, [EMAIL_MASTER])).rows[0];
@@ -160,6 +172,16 @@ console.log('\n# 5. Edição liberada (cadastros sim; ações sensíveis nunca)'
 const s2 = await iniciar(A.id, { edicao: true, avisar: false });
 const T2 = s2.j.token;
 check('iniciar com edição -> 201', s2.s === 201 && s2.j.sessao.edicao === true, s2);
+// iFood no suporte: o middleware olha o ambiente da conexao
+await prod.query(`UPDATE tenants SET recursos = COALESCE(recursos, '{}'::jsonb) || '{"delivery_apps": true, "pedidos": true}'::jsonb WHERE id = $1`, [A.id]);
+const integId = (await prod.query(`INSERT INTO integracoes_delivery (tenant_id, location_id, plataforma, status) SELECT $1, id, 'ifood', 'desconectado' FROM locations WHERE tenant_id = $1 LIMIT 1 RETURNING id`, [A.id])).rows[0].id;
+const enviar = () => api('POST', `/integracoes/${integId}/cardapio/enviar`, {}, T2);
+const emProd = await enviar();
+check('suporte: cardápio com o iFood em produção -> 403', emProd.s === 403 && /ambiente de Teste/.test(emProd.j.erro), emProd);
+check('suporte: trocar a loja para Teste é permitido', (await api('POST', `/integracoes/${integId}/ambiente`, { ambiente: 'teste' }, T2)).s === 200);
+const emTesteAmb = await enviar();
+check('suporte: em Teste a ação passa pela trava (para na regra normal: não conectado)', emTesteAmb.s === 409 && /não está conectado/.test(emTesteAmb.j.erro), emTesteAmb);
+await prod.query(`DELETE FROM integracoes_delivery WHERE id = $1`, [integId]);
 const edit = await api('PUT', `/products/${prodA}`, { nome: `Produto Alfa ${SUF} (suporte)`, preco_venda: 3, categoria_id: (await prod.query(`SELECT categoria_id FROM products WHERE id = $1`, [prodA])).rows[0].categoria_id }, T2);
 check('editar um produto funciona', edit.s === 200, edit);
 const aud = (await prod.query(`SELECT usuario_id, tenant_id, detalhes FROM audit_logs WHERE recurso = 'products' AND recurso_id = $1 ORDER BY criado_em DESC LIMIT 1`, [prodA])).rows[0];

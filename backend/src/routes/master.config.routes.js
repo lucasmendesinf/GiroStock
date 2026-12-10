@@ -13,11 +13,10 @@ const totp = require('../services/totp');
 const { verificarMigracoes } = require('../services/saude');
 const { modulosDoPlano } = require('../utils/limites');
 const { CHAVES, conflitoDeDependencia } = require('../config/modulos');
-const ifoodApi = require('../integracoes/ifood/api');
 const whatsapp = require('../integracoes/whatsapp');
 const codigoLogin = require('../services/codigoLogin');
+const guardadas = require('../services/credenciaisDelivery');
 const geocodificacao = require('../services/geocodificacao');
-const food99Api = require('../integracoes/food99/api');
 
 // Painel Master, fase 3: backups e dados, manutencao segura, configuracoes globais (aviso, manutencao, parametros, planos).
 // Segredos (senhas, chaves, DATABASE_URL*) nunca saem daqui: so "configurado / nao configurado".
@@ -130,12 +129,32 @@ async function statusIntegracoes() {
     { id: 'geocodificacao', nome: 'Geocodificação de endereços (entrega por raio)', status: geo.configurado ? 'ok' : 'nao_configurado', detalhe: `${geo.provedor}: ${geo.motivo}`, testavel: false },
     { id: 'mapa_tiles', nome: 'Mapa de fundo (tiles)', status: mapa.padrao ? 'indisponivel' : 'ok', detalhe: mapa.padrao ? 'usando o mapa padrão do OpenStreetMap: a política dele não permite uso pesado; em produção com tráfego real configure MAPA_TILES_URL e MAPA_ATRIBUICAO (MapTiler, Mapbox, Stadia…)' : 'provedor de mapas configurado (MAPA_TILES_URL)', testavel: false },
     { id: 'whatsapp', nome: 'WhatsApp (API oficial da Meta)', status: whatsapp.disponivel() ? 'ok' : 'nao_configurado', detalhe: whatsapp.disponivel() ? `app da Meta configurado${process.env.WHATSAPP_VERIFY_TOKEN ? '' : ' (falta WHATSAPP_VERIFY_TOKEN: o webhook não confirma entregue/lida nem o SAIR)'}: cada empresa conecta o número no menu WhatsApp` : 'WHATSAPP_APP_ID/WHATSAPP_APP_SECRET/WHATSAPP_CONFIG_ID ausentes: crie o app na Meta (docs/whatsapp.md); sem eles, as mensagens usam o link wa.me', testavel: false },
-    { id: 'ifood', nome: 'iFood', status: ifoodApi.configurado() ? 'ok' : 'nao_configurado', detalhe: ifoodApi.configurado() ? `app de ${[ifoodApi.configurado('producao') && 'produção', ifoodApi.configurado('teste') && 'teste'].filter(Boolean).join(' e de ')} configurado${process.env.IFOOD_API_URL ? ` (endereço: ${process.env.IFOOD_API_URL})` : ''}: cada loja escolhe o ambiente e conecta a sua conta em Lojas & PDVs` : 'IFOOD_CLIENT_ID/IFOOD_CLIENT_SECRET ausentes: cadastre o app no Portal do Desenvolvedor iFood', testavel: false },
-    { id: '99food', nome: '99Food', status: food99Api.configurado() ? 'ok' : 'nao_configurado', detalhe: food99Api.configurado() ? `app configurado${process.env.FOOD99_API_URL ? ` (endereço: ${process.env.FOOD99_API_URL})` : ''}: webhook em /api/webhooks/99food; cada loja conecta em Lojas & PDVs` : 'FOOD99_APP_ID/FOOD99_APP_SECRET ausentes: cadastre o app no portal de desenvolvedores da 99Food', testavel: false },
+    ...(await guardadas.resumo()).slots.reduce((lista, c) => {
+      const id = c.plataforma;
+      let item = lista.find((x) => x.id === id);
+      if (!item) { item = { id, nome: id === 'ifood' ? 'iFood' : '99Food', ambientes: [], testavel: false }; lista.push(item); }
+      if (c.configurado) item.ambientes.push(c.ambiente === 'teste' ? 'teste' : 'produção');
+      item.status = item.ambientes.length ? 'ok' : 'nao_configurado';
+      item.detalhe = item.ambientes.length ? `app de ${item.ambientes.join(' e de ')} cadastrado: cada loja escolhe o ambiente em Lojas & PDVs` : 'nenhum app cadastrado: preencha em "Apps de delivery", abaixo';
+      return lista;
+    }, []),
   ];
 }
 router.get('/master/config/integracoes', async (req, res) => {
   res.json({ integracoes: await statusIntegracoes() });
+});
+router.get('/master/config/delivery', async (req, res) => {
+  res.json(await guardadas.resumo());
+});
+router.put('/master/config/delivery/:slot', async (req, res) => {
+  const r = await guardadas.salvar(req.params.slot, req.body || {}, req.user.id);
+  await audit(req, 'master_config_delivery_salvar', 'integracao', null, { slot: req.params.slot, segredo_novo: !!String((req.body || {}).client_secret || '').trim() });
+  res.json(r);
+});
+router.delete('/master/config/delivery/:slot', async (req, res) => {
+  const r = await guardadas.remover(req.params.slot, req.user.id);
+  await audit(req, 'master_config_delivery_remover', 'integracao', null, { slot: req.params.slot });
+  res.json(r);
 });
 router.get('/master/config/smsmais', async (req, res) => {
   const cfg = await codigoLogin.configuracaoSmsMais();

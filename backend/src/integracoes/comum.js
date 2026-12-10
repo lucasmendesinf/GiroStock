@@ -207,7 +207,37 @@ async function vincular(user, pe, vinculos) {
   return r;
 }
 
+const AMBIENTES = ['producao', 'teste'];
+
+// ---------------------------------------------------------------- ambiente da loja (teste / producao)
+// Trocar de ambiente desconecta: os tokens, a loja do iFood e o cardapio enviado pertencem ao app anterior.
+async function trocarAmbiente(user, integ, ambiente) {
+  if (!AMBIENTES.includes(ambiente)) throw new HttpError(400, 'ambiente inválido: use "teste" ou "producao"');
+  if (integ.ambiente === ambiente) return { ambiente, mudou: false };
+  const aberto = (await db().query(
+    `SELECT (SELECT count(*) FROM pedidos_externos pe JOIN orders o ON o.id = pe.order_id
+               WHERE pe.integracao_id = $1 AND o.status NOT IN ('finalizado', 'cancelado'))::int AS pedidos,
+            (SELECT count(*) FROM entregas_ifood e JOIN orders o ON o.id = e.order_id
+               WHERE e.integracao_id = $1 AND o.status NOT IN ('finalizado', 'cancelado') AND e.status NOT IN ('entregue', 'cancelada', 'falhou'))::int AS entregas`, [integ.id]
+  )).rows[0];
+  if (aberto.pedidos + aberto.entregas > 0) {
+    throw new HttpError(409, `finalize ou cancele antes os pedidos em andamento desta plataforma nesta loja (${aberto.pedidos + aberto.entregas}): depois da troca eles não conversam mais com ela`);
+  }
+  await db().query(
+    `UPDATE integracoes_delivery SET ambiente = $2, status = 'desconectado', merchant_id = NULL, merchant_nome = NULL, lojas_disponiveis = NULL,
+            access_token_cript = NULL, refresh_token_cript = NULL, verificador_token_cript = NULL, token_expira_em = NULL,
+            codigo_vinculo = NULL, codigo_vinculo_expira_em = NULL, cardapio_enviado_em = NULL, aceite_automatico = false,
+            modo_teste = false, ultimo_polling_em = NULL, ultimo_erro = NULL, atualizado_em = now() WHERE id = $1`, [integ.id, ambiente]
+  );
+  for (const tabela of ['ifood_cardapio', 'ifood_categorias', 'ifood_disponibilidade']) {
+    await db().query(`DELETE FROM ${tabela} WHERE integracao_id = $1`, [integ.id]);
+  }
+  await logAudit(db(), { tenantId: user.tenantId, usuarioId: user.id, acao: `${integ.plataforma}_trocar_ambiente`, recurso: 'integracoes_delivery', recursoId: integ.id, detalhes: { de: integ.ambiente, para: ambiente, merchant_id: integ.merchant_id } });
+  return { ambiente, mudou: true };
+}
+
 module.exports = {
+  AMBIENTES, trocarAmbiente,
   db, NOME, plataforma, integracao, registrarErro, moduloLigado, usuarioSistema, produtosDosItens, guardarPedido, importar, cancelarLocal,
   pedidoExternoDoPedido, pedidoExterno, vincular,
 };

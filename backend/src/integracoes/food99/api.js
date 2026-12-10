@@ -1,15 +1,21 @@
 // Cliente da OpenAPI da 99Food. Todos os caminhos ficam aqui: se a homologacao apontar diferenca, o ajuste e neste arquivo.
 //
-// Credenciais do app (da Calutec, uma para todas as empresas): FOOD99_APP_ID / FOOD99_APP_SECRET.
+// Credenciais dos apps (da Calutec), uma por ambiente: painel Master (services/credenciaisDelivery.js) ou, sem cadastro,
+// FOOD99_APP_ID / FOOD99_APP_SECRET (producao) e FOOD99_TESTE_APP_ID / FOOD99_TESTE_APP_SECRET (teste).
 // FOOD99_API_URL troca o endereco base (ex.: o simulador local, scripts/food99-simulador.mjs).
 // Vinculo da loja: o GiroStock da a cada loja um "app_shop_id" (nosso codigo da loja); a loja autoriza o app da
 // Calutec no portal da 99Food informando esse codigo. Depois disso o token da loja sai direto pelo app_id/app_secret.
 // Respostas: { errno, errmsg, data } (errno 0 = ok). Ids de pedido sao inteiros de 64 bits: lidos como texto.
 const { requisicao, ErroPlataforma } = require('../http');
+const guardadas = require('../../services/credenciaisDelivery');
 
 const base = () => (process.env.FOOD99_API_URL || 'https://openapi.99food.com/v1').replace(/\/+$/, '');
-const credenciais = () => ({ appId: process.env.FOOD99_APP_ID || '', appSecret: process.env.FOOD99_APP_SECRET || '' });
-const configurado = () => !!(process.env.FOOD99_APP_ID && process.env.FOOD99_APP_SECRET);
+function credenciais(ambiente = 'producao') {
+  const c = guardadas.obter('99food', ambiente);
+  return { appId: c.id, appSecret: c.segredo };
+}
+// Sem ambiente: ha algum app configurado.
+const configurado = (ambiente) => (ambiente ? !!guardadas.obter('99food', ambiente).origem : configurado('producao') || configurado('teste'));
 
 const CAMINHOS = {
   token: '/auth/authtoken/get',
@@ -62,8 +68,9 @@ async function chamar(metodo, caminho, opcoes = {}) {
 
 // ---------- token da loja ----------
 // { token, expira_em (Date) }. Vencido: renova e busca de novo.
-async function tokenDaLoja(appShopId) {
-  const { appId, appSecret } = credenciais();
+async function tokenDaLoja(appShopId, ambiente) {
+  await guardadas.atualizar();
+  const { appId, appSecret } = credenciais(ambiente);
   const query = `?${new URLSearchParams({ app_id: appId, app_secret: appSecret, app_shop_id: appShopId })}`;
   let d;
   try {

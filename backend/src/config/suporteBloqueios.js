@@ -6,7 +6,10 @@
 //  3. Leitura (GET/HEAD/OPTIONS): passa.
 //  4. Escrita sem "Permitir edicao": 403 (somente leitura).
 //  5. Escrita com edicao: DELETE nunca; so os cadastros da lista EDICAO_PERMITIDA (produtos, categorias, fornecedores,
-//     lojas, PDVs, insumos e estoque). Tudo o mais (vendas, caixa, pedidos, clientes, usuarios...) fica bloqueado.
+//     lojas, PDVs, insumos e estoque) e os TESTES DE INTEGRACAO (ver INTEGRACOES). Tudo o mais (vendas, caixa, pedidos,
+//     clientes, usuarios, campanhas, contas de pagamento/frete...) fica bloqueado.
+//  6. ACOES_SO_EM_TESTE: mexem em pedidos e no cardapio da plataforma; com edicao, so passam se a conexao do iFood
+//     envolvida estiver no ambiente de TESTE (quem confere e o middleware, olhando o banco).
 const LEITURA = ['GET', 'HEAD', 'OPTIONS'];
 
 const LIBERADAS = [
@@ -27,6 +30,29 @@ const EDICAO_PERMITIDA = [
   /^\/(stock-entries|stock-movements|purchase-notes)(\/|$)/,
 ];
 
+// Testes de integracao: conectar/configurar/testar. Valem em qualquer ambiente.
+const INTEGRACOES = [
+  /^\/integracoes\/(ifood|99food)\/(conectar|conectar-teste)$/,
+  /^\/integracoes\/[0-9a-f-]{36}(\/(concluir|loja|ambiente|sincronizar))?$/i, // inclui DELETE (desconectar)
+  /^\/integracoes\/([0-9a-f-]{36}\/teste\/pedido|teste\/pedidos\/[^/]+\/cliente\/[^/]+|entregas\/pedidos\/[^/]+\/teste\/avancar)$/i, // simulados
+  /^\/whatsapp\/(conectar|desconectar|teste|teste\/responder|modelos\/conferir|avisos|resposta)$/,
+  /^\/fiscal\/lojas\/[^/]+\/testar$/,
+  /^\/loja-virtual\/(envio|raio)\/simular$/,
+];
+
+// Cada regra diz de onde tirar a conexao do iFood que sera conferida.
+const ID = '([0-9a-f-]{36})';
+const ACOES_SO_EM_TESTE = [
+  { tipo: 'conexao', re: new RegExp(`^/integracoes/${ID}/(cardapio|disponibilidade)/enviar$`, 'i') },
+  { tipo: 'pedidoExterno', re: new RegExp(`^/integracoes/pedidos/${ID}/(vincular|aceitar|cancelar|disputa)$`, 'i') },
+  { tipo: 'pedidoDaEntrega', re: new RegExp(`^/integracoes/entregas/pedidos/${ID}/(cotar|chamar|cancelar)$`, 'i') },
+  { tipo: 'pedido', re: new RegExp(`^/orders/${ID}/status$`, 'i') },
+];
+function acaoSoEmTeste(caminho) {
+  for (const r of ACOES_SO_EM_TESTE) { const m = r.re.exec(caminho); if (m) return { tipo: r.tipo, id: m[1] }; }
+  return null;
+}
+
 function ehEscrita(metodo) { return !LEITURA.includes(metodo); }
 
 // Devolve a mensagem de bloqueio (string) ou null se a requisicao pode seguir.
@@ -37,9 +63,10 @@ function verificar(metodo, caminho, edicao) {
   }
   if (!ehEscrita(metodo)) return null;
   if (!edicao) return 'Sessão de suporte somente leitura.';
+  if (INTEGRACOES.some((re) => re.test(caminho))) return null;
   if (metodo === 'DELETE') return 'Exclusões não são permitidas em sessão de suporte.';
   if (!EDICAO_PERMITIDA.some((re) => re.test(caminho))) return 'Esta ação não é permitida em sessão de suporte.';
   return null;
 }
 
-module.exports = { verificar, DURACAO_MIN: 30, LIBERADAS, BLOQUEADAS_SEMPRE, EDICAO_PERMITIDA };
+module.exports = { verificar, acaoSoEmTeste, DURACAO_MIN: 30, LIBERADAS, BLOQUEADAS_SEMPRE, EDICAO_PERMITIDA, INTEGRACOES };

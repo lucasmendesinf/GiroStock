@@ -45,7 +45,82 @@ function Integracoes() {
           </div>
         );
       }) : <p className="muted">Carregando…</p>}
+      <AppsDelivery aoSalvar={carregar} />
       <SmsMaisConfig aoSalvar={carregar} />
+    </div>
+  );
+}
+
+const APPS = [
+  { slot: 'ifood_teste', titulo: 'iFood · Teste' }, { slot: 'ifood_producao', titulo: 'iFood · Produção' },
+  { slot: '99food_teste', titulo: '99Food · Teste' }, { slot: '99food_producao', titulo: '99Food · Produção' },
+];
+
+// Credenciais dos apps de delivery (Client ID e Client Secret), por ambiente. O segredo vai cifrado e nunca volta.
+function AppsDelivery({ aoSalvar }) {
+  const toast = useToast();
+  const [cfg, setCfg] = useState(null);
+  const carregar = useCallback(() => api.get('/master/config/delivery').then(setCfg).catch((e) => toast.erro(e)), [toast]);
+  useEffect(() => { carregar(); }, [carregar]);
+  return (
+    <div style={{ borderTop: '1px solid var(--line)', marginTop: 12, paddingTop: 12 }}>
+      <h4 style={{ margin: '0 0 6px' }}>Apps de delivery (iFood e 99Food)</h4>
+      <p className="cl-sub" style={{ margin: '0 0 10px' }}>Credenciais do <b>app da Calutec</b> no portal de cada plataforma, valendo para todas as empresas. O segredo fica criptografado no banco e nunca volta para o navegador. Trocar o app de um ambiente obriga as lojas daquele ambiente a conectar de novo.</p>
+      {!cfg ? <p className="muted">Carregando…</p> : (
+        <>
+          {!cfg.criptografia_disponivel && <p className="cl-sub" style={{ color: 'var(--err)' }}>Configure TOTP_ENC_KEY no servidor antes de salvar credenciais.</p>}
+          {APPS.map((a) => <AppDelivery key={a.slot} titulo={a.titulo} dados={cfg.slots.find((s) => s.slot === a.slot)} podeSalvar={cfg.criptografia_disponivel}
+            aoMudar={(novo) => { setCfg(novo); aoSalvar(); }} />)}
+        </>
+      )}
+    </div>
+  );
+}
+
+function AppDelivery({ titulo, dados, podeSalvar, aoMudar }) {
+  const toast = useToast();
+  const confirmar = useConfirm();
+  const [aberto, setAberto] = useState(false);
+  const [id, setId] = useState('');
+  const [segredo, setSegredo] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  if (!dados) return null;
+  const noPainel = dados.origem === 'painel';
+  function abrir() { setId(dados.client_id || ''); setSegredo(''); setAberto(true); }
+  async function salvar(e) {
+    e.preventDefault(); setSalvando(true);
+    try {
+      aoMudar(await api.put(`/master/config/delivery/${dados.slot}`, { client_id: id, client_secret: segredo }));
+      setSegredo(''); setAberto(false); toast.sucesso(`${titulo}: credenciais salvas.`);
+    } catch (err) { toast.erro(err); } finally { setSalvando(false); }
+  }
+  async function remover() {
+    if (!(await confirmar({ titulo: `Remover as credenciais de ${titulo}?`, mensagem: 'As lojas conectadas neste ambiente param de renovar o acesso.', confirmar: 'Remover', perigo: true }))) return;
+    try { aoMudar(await api.del(`/master/config/delivery/${dados.slot}`)); setAberto(false); toast.sucesso('Credenciais removidas.'); } catch (err) { toast.erro(err); }
+  }
+  return (
+    <div style={{ borderTop: '1px solid var(--line)', padding: '8px 0' }}>
+      <div className="vg-linha" style={{ alignItems: 'center' }}>
+        <span><b style={{ color: 'var(--ivory)' }}>{titulo}</b>
+          <span className="cl-sub">{dados.erro_criptografia ? 'não foi possível abrir o segredo salvo: confira TOTP_ENC_KEY' : dados.configurado ? `Client ID ${dados.client_id}${noPainel ? '' : ' (definido no .env do servidor)'}` : 'não cadastrado'}</span>
+        </span>
+        <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <span className={`ped-pill ${dados.configurado ? 'ok' : 'warn'}`}>{dados.configurado ? 'Cadastrado' : 'Não configurado'}</span>
+          <button type="button" className="btn-link" onClick={aberto ? () => setAberto(false) : abrir}>{aberto ? 'Fechar' : dados.configurado ? 'Alterar' : 'Cadastrar'}</button>
+        </span>
+      </div>
+      {aberto && (
+        <form onSubmit={salvar} className="form-stack" style={{ maxWidth: 560, marginTop: 8 }}>
+          <Field label="Client ID (ou App ID)"><input value={id} onChange={(e) => setId(e.target.value)} autoComplete="off" spellCheck={false} required /></Field>
+          <Field label="Client Secret (ou App Secret)" hint={noPainel ? 'Deixe vazio para manter o segredo salvo (só se o Client ID não mudar).' : 'Copie do portal da plataforma.'}>
+            <input type="password" autoComplete="new-password" value={segredo} onChange={(e) => setSegredo(e.target.value)} required={!noPainel} />
+          </Field>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="submit" className="btn-primario" disabled={salvando || !podeSalvar}>{salvando ? 'Salvando…' : 'Salvar'}</button>
+            {noPainel && <button type="button" className="btn-link perigo" onClick={remover}>Remover</button>}
+          </div>
+        </form>
+      )}
     </div>
   );
 }

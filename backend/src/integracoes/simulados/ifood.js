@@ -228,6 +228,12 @@ async function atender(metodo, endereco, headers = {}, corpo = {}) {
         refreshs.delete(b.refreshToken);
         return responder(200, emitirTokens(tokenLoja.get(b.refreshToken)));
       }
+      // app centralizado (no simulador: Client ID com "central"): so o access token
+      if (b.grantType === 'client_credentials') {
+        if (!/central/.test(b.clientId)) return responder(401, { error: { message: 'Grant type not authorized for client' } });
+        const { accessToken, expiresIn } = emitirTokens();
+        return responder(200, { accessToken, expiresIn, type: 'bearer' });
+      }
       return responder(400, { error: { message: 'grantType inválido' } });
     }
 

@@ -84,13 +84,14 @@ function AppDelivery({ titulo, dados, podeSalvar, aoMudar }) {
   const [id, setId] = useState('');
   const [segredo, setSegredo] = useState('');
   const [salvando, setSalvando] = useState(false);
+  const [centralizado, setCentralizado] = useState(false);
   if (!dados) return null;
   const noPainel = dados.origem === 'painel';
-  function abrir() { setId(dados.client_id || ''); setSegredo(''); setAberto(true); }
+  function abrir() { setId(dados.client_id || ''); setSegredo(''); setCentralizado(!!dados.centralizado); setAberto(true); }
   async function salvar(e) {
     e.preventDefault(); setSalvando(true);
     try {
-      aoMudar(await api.put(`/master/config/delivery/${dados.slot}`, { client_id: id, client_secret: segredo }));
+      aoMudar(await api.put(`/master/config/delivery/${dados.slot}`, { client_id: id, client_secret: segredo, centralizado: dados.pode_centralizado && centralizado }));
       setSegredo(''); setAberto(false); toast.sucesso(`${titulo}: credenciais salvas.`);
     } catch (err) { toast.erro(err); } finally { setSalvando(false); }
   }
@@ -102,7 +103,7 @@ function AppDelivery({ titulo, dados, podeSalvar, aoMudar }) {
     <div style={{ borderTop: '1px solid var(--line)', padding: '8px 0' }}>
       <div className="vg-linha" style={{ alignItems: 'center' }}>
         <span><b style={{ color: 'var(--ivory)' }}>{titulo}</b>
-          <span className="cl-sub">{dados.erro_criptografia ? 'não foi possível abrir o segredo salvo: confira TOTP_ENC_KEY' : dados.configurado ? `Client ID ${dados.client_id}${noPainel ? '' : ' (definido no .env do servidor)'}` : 'não cadastrado'}</span>
+          <span className="cl-sub">{dados.erro_criptografia ? 'não foi possível abrir o segredo salvo: confira TOTP_ENC_KEY' : dados.configurado ? `Client ID ${dados.client_id}${dados.centralizado ? ' · app centralizado' : ''}${noPainel ? '' : ' (definido no .env do servidor)'}` : 'não cadastrado'}</span>
         </span>
         <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <span className={`ped-pill ${dados.configurado ? 'ok' : 'warn'}`}>{dados.configurado ? 'Cadastrado' : 'Não configurado'}</span>
@@ -115,6 +116,9 @@ function AppDelivery({ titulo, dados, podeSalvar, aoMudar }) {
           <Field label="Client Secret (ou App Secret)" hint={noPainel ? 'Deixe vazio para manter o segredo salvo (só se o Client ID não mudar).' : 'Copie do portal da plataforma.'}>
             <input type="password" autoComplete="new-password" value={segredo} onChange={(e) => setSegredo(e.target.value)} required={!noPainel} />
           </Field>
+          {dados.pode_centralizado && (
+            <label className="check-linha"><input type="checkbox" checked={centralizado} onChange={(e) => setCentralizado(e.target.checked)} /> É um app centralizado (conecta sem código de autorização)</label>
+          )}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="submit" className="btn-primario" disabled={salvando || !podeSalvar}>{salvando ? 'Salvando…' : 'Salvar'}</button>
             {noPainel && <button type="button" className="btn-link perigo" onClick={remover}>Remover</button>}

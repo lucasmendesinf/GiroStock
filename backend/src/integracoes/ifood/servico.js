@@ -26,12 +26,13 @@ async function tokenDa(integ) {
   if (!integ.access_token_cript) throw new HttpError(409, 'iFood não conectado nesta loja');
   const expira = integ.token_expira_em ? new Date(integ.token_expira_em).getTime() : 0;
   if (expira - Date.now() > MARGEM_RENOVACAO_MS) return decifrar(integ.access_token_cript);
-  if (!integ.refresh_token_cript) return decifrar(integ.access_token_cript);
   await guardadas.atualizar();
+  const doApp = api.centralizado(integ.ambiente); // centralizado nao tem refresh: pede outro token
+  if (!integ.refresh_token_cript && !doApp) return decifrar(integ.access_token_cript);
   // sem o app do ambiente no servidor nao ha como renovar (e a loja nao precisa autorizar de novo por isso)
   if (!api.configurado(integ.ambiente)) throw new HttpError(503, semApp(integ.ambiente));
   try {
-    const t = await api.renovarToken(decifrar(integ.refresh_token_cript), integ.ambiente);
+    const t = doApp ? await api.tokenDoApp(integ.ambiente) : await api.renovarToken(decifrar(integ.refresh_token_cript), integ.ambiente);
     await salvarTokens(integ.id, t);
     integ.access_token_cript = cifrar(t.accessToken);
     integ.token_expira_em = new Date(Date.now() + Number(t.expiresIn || 21600) * 1000);
@@ -66,6 +67,7 @@ async function iniciarConexao(user, locationId, pedido) {
   const ambiente = pedido || (atual.rows[0] ? atual.rows[0].ambiente : api.configurado('producao') ? 'producao' : 'teste');
   if (!api.configurado(ambiente)) throw new HttpError(503, semApp(ambiente));
   if (atual.rows[0]) await trocarAmbiente(user, atual.rows[0], ambiente);
+  if (api.centralizado(ambiente)) return conectarPeloApp(user, loja.rows[0], atual.rows[0], ambiente);
   const c = await api.gerarCodigoVinculo(ambiente);
   const valores = [user.tenantId, locationId, c.userCode, cifrar(c.authorizationCodeVerifier), String(Number(c.expiresIn || 600)), user.id];
   const { rows } = atual.rows[0]
@@ -79,6 +81,32 @@ async function iniciarConexao(user, locationId, pedido) {
   await db().query(`UPDATE integracoes_delivery SET ambiente = $2 WHERE id = $1`, [rows[0].id, ambiente]);
   await logAudit(db(), { tenantId: user.tenantId, usuarioId: user.id, acao: 'ifood_conectar_iniciar', recurso: 'integracoes_delivery', recursoId: rows[0].id, detalhes: { loja: loja.rows[0].nome, ambiente } });
   return { id: rows[0].id, ambiente, codigo: c.userCode, link: c.verificationUrlComplete || c.verificationUrl, expira_em_segundos: Number(c.expiresIn || 600) };
+}
+
+// App centralizado (teste): sem codigo nem Portal do Parceiro; as lojas sao as que o iFood liberou para o app.
+async function conectarPeloApp(user, loja, atual, ambiente) {
+  let t;
+  let lojas;
+  try {
+    t = await api.tokenDoApp(ambiente);
+    lojas = await api.lojas(t.accessToken);
+  } catch (err) {
+    if (err instanceof ErroPlataforma && err.status >= 400 && err.status < 500) throw new HttpError(400, `o iFood recusou o app de teste (${err.message}). Confira o Client ID, o Secret e se o app é mesmo o centralizado`);
+    throw err;
+  }
+  if (lojas.length === 0) throw new HttpError(409, 'o app de teste não tem nenhuma loja liberada no portal do iFood');
+  const { rows } = atual
+    ? await db().query(`UPDATE integracoes_delivery SET criado_por = $2, ultimo_erro = NULL WHERE id = $1 RETURNING id`, [atual.id, user.id])
+    : await db().query(`INSERT INTO integracoes_delivery (tenant_id, location_id, plataforma, status, criado_por) VALUES ($1, $2, 'ifood', 'aguardando_codigo', $3) RETURNING id`, [user.tenantId, loja.id, user.id]);
+  const { id } = rows[0];
+  await db().query(
+    `UPDATE integracoes_delivery SET ambiente = $2, status = 'escolher_loja', lojas_disponiveis = $3, codigo_vinculo = NULL, verificador_token_cript = NULL,
+            refresh_token_cript = NULL, atualizado_em = now() WHERE id = $1`, [id, ambiente, JSON.stringify(lojas)]
+  );
+  await salvarTokens(id, { accessToken: t.accessToken, expiresIn: t.expiresIn });
+  await logAudit(db(), { tenantId: user.tenantId, usuarioId: user.id, acao: 'ifood_conectar_iniciar', recurso: 'integracoes_delivery', recursoId: id, detalhes: { loja: loja.nome, ambiente, app: 'centralizado' } });
+  if (lojas.length === 1) return { id, ambiente, ...(await escolherLoja(user, id, lojas[0].id, lojas)) };
+  return { id, ambiente, status: 'escolher_loja', lojas };
 }
 
 // A loja autorizou no Portal do Parceiro e colou o codigo de autorizacao: troca por tokens e descobre a loja do iFood.

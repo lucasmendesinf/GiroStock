@@ -74,6 +74,24 @@ check('o cadastro do painel passa na frente da variavel de ambiente', slot(g2, '
 const rm = await api('DELETE', '/master/config/delivery/ifood_producao', null, MAS);
 check('remover volta para a variavel de ambiente (e nao apaga o de teste)', slot(rm, 'ifood_producao').origem === 'servidor' && slot(rm, 'ifood_teste').origem === 'painel', rm);
 
+console.log('\n# 3b. App centralizado no teste: conecta sem codigo');
+check('centralizado em producao -> 400', (await api('PUT', '/master/config/delivery/ifood_producao', { client_id: 'central-prod', client_secret: SEG, centralizado: true }, MAS)).s === 400);
+await api('PUT', '/master/config/delivery/ifood_teste', { client_id: 'sim-errado', client_secret: SEG, centralizado: true }, MAS);
+const recusa = await api('POST', '/integracoes/ifood/conectar', { location_id: L.Tabacaria, ambiente: 'teste' }, A);
+check('app que nao e centralizado: erro claro', recusa.s === 400 && /centralizado/.test(recusa.j.erro || recusa.j.error || JSON.stringify(recusa.j)), recusa);
+const gc = await api('PUT', '/master/config/delivery/ifood_teste', { client_id: 'sim-central', client_secret: SEG, centralizado: true }, MAS);
+check('grava o app de teste como centralizado', slot(gc, 'ifood_teste').centralizado === true, gc);
+const direto = await api('POST', '/integracoes/ifood/conectar', { location_id: L.Tabacaria, ambiente: 'teste' }, A);
+check('conecta direto, sem codigo', direto.s === 201 && direto.j.status === 'conectado' && !direto.j.codigo, direto);
+const dc = (await prod.query('SELECT status, ambiente, merchant_id, refresh_token_cript FROM integracoes_delivery WHERE id = $1', [direto.j.id])).rows[0];
+check('conexao gravada sem refresh token', dc.status === 'conectado' && dc.ambiente === 'teste' && !!dc.merchant_id && !dc.refresh_token_cript, dc);
+const pedido = await api('POST', '/_sim/pedidos', { merchantId: dc.merchant_id }, null, SIM);
+await prod.query('UPDATE integracoes_delivery SET token_expira_em = now() WHERE id = $1', [direto.j.id]);
+const busca = await api('POST', `/integracoes/${direto.j.id}/sincronizar`, null, A);
+check('token vencido: pede outro e o pedido de teste entra', busca.s === 200 && busca.j.eventos > 0 && busca.j.falhas === 0, { pedido: pedido.s, busca });
+check('renovou por client_credentials', (await api('GET', '/_sim/acoes', null, null, SIM)).j.filter((x) => x.grantType === 'client_credentials' && x.clientId === 'sim-central').length >= 2);
+await api('DELETE', `/integracoes/${direto.j.id}`, null, A);
+
 console.log('\n# 4. 99Food por ambiente');
 check('sem app da 99Food -> 503', (await api('POST', '/integracoes/99food/conectar', { location_id: L.Lanchonete }, A)).s === 503);
 await api('PUT', '/master/config/delivery/99food_teste', { client_id: 'sim', client_secret: 'sim-segredo' }, MAS);

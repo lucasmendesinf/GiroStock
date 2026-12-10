@@ -7,6 +7,7 @@
 // So a autenticacao muda entre os ambientes (o token ja identifica o app nas demais chamadas).
 // IFOOD_API_URL troca o endereco base (ex.: o simulador local, scripts/ifood-simulador.mjs).
 // Fluxo do app distribuido: userCode -> a loja autoriza no Portal do Parceiro -> authorizationCode -> tokens.
+// App centralizado (so no ambiente de teste): token direto com Client ID/Secret, sem refresh token.
 const { requisicao, ErroPlataforma } = require('../http');
 
 const teste = require('../testeSimulado');
@@ -85,6 +86,15 @@ async function renovarToken(refreshToken, ambiente) {
   const { clientId, clientSecret } = credenciais(ambiente);
   const r = await chamar('POST', CAMINHOS.token, { form: { grantType: 'refresh_token', clientId, clientSecret, refreshToken } });
   return r.corpo;
+}
+
+const centralizado = (ambiente) => ambiente === 'teste' && !teste.ativo() && !!guardadas.obter('ifood', 'teste').centralizado;
+
+async function tokenDoApp(ambiente) {
+  await guardadas.atualizar();
+  const { clientId, clientSecret } = credenciais(ambiente);
+  const r = await chamar('POST', CAMINHOS.token, { form: { grantType: 'client_credentials', clientId, clientSecret } });
+  return r.corpo; // { accessToken, expiresIn, type }
 }
 
 // ---------- lojas da conta ----------
@@ -200,6 +210,6 @@ async function rastrearEntrega(token, id) {
 module.exports = {
   cotarEntrega, criarEntrega, motivosCancelarEntrega, cancelarEntrega, rastrearEntrega,
   alterarDisponibilidade, catalogos, categorias, criarCategoria, salvarItem, alterarPrecos,
-  AMBIENTES, configurado, gerarCodigoVinculo, tokenPorCodigo, renovarToken, lojas, eventos, confirmarRecebimento, pedido,
+  AMBIENTES, configurado, centralizado, tokenDoApp, gerarCodigoVinculo, tokenPorCodigo, renovarToken, lojas, eventos, confirmarRecebimento, pedido,
   confirmar, iniciarPreparo, prontoParaRetirada, despachar, motivosCancelamento, solicitarCancelamento, responderDisputa, CAMINHOS,
 };

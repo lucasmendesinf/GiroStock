@@ -49,7 +49,13 @@ export default function IfoodConexoes({ lojas }) {
       try { const r = await api.post('/integracoes/ifood/conectar-teste', { location_id: loja.id }); toast.sucesso(`iFood de teste conectado: ${r.merchant_nome}`); carregar(); } catch (err) { toast.erro(err); }
       return;
     }
-    try { const r = await api.post('/integracoes/ifood/conectar', { location_id: loja.id, ambiente: ambienteDa(loja) }); setConectando({ loja, ...r }); carregar(); } catch (err) { toast.erro(err); }
+    try {
+      const r = await api.post('/integracoes/ifood/conectar', { location_id: loja.id, ambiente: ambienteDa(loja) });
+      // app centralizado (teste): conecta direto, sem codigo
+      if (r.status === 'conectado') toast.sucesso(`iFood de teste conectado: ${r.merchant_nome}`);
+      else setConectando({ loja, ...r });
+      carregar();
+    } catch (err) { toast.erro(err); }
   }
   async function alternarAceite(i) {
     try { await api.patch(`/integracoes/${i.id}`, { aceite_automatico: !i.aceite_automatico }); toast.sucesso(!i.aceite_automatico ? 'Aceite automático ligado' : 'Aceite automático desligado'); carregar(); } catch (err) { toast.erro(err); }

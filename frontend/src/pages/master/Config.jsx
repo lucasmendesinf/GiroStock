@@ -54,6 +54,7 @@ function Integracoes() {
 const APPS = [
   { slot: 'ifood_teste', titulo: 'iFood · Teste' }, { slot: 'ifood_producao', titulo: 'iFood · Produção' },
   { slot: '99food_teste', titulo: '99Food · Teste' }, { slot: '99food_producao', titulo: '99Food · Produção' },
+  { slot: 'mercadolivre_producao', titulo: 'Mercado Livre (app da Calutec)' },
 ];
 
 // Credenciais dos apps de delivery (Client ID e Client Secret), por ambiente. O segredo vai cifrado e nunca volta.
@@ -64,7 +65,7 @@ function AppsDelivery({ aoSalvar }) {
   useEffect(() => { carregar(); }, [carregar]);
   return (
     <div style={{ borderTop: '1px solid var(--line)', marginTop: 12, paddingTop: 12 }}>
-      <h4 style={{ margin: '0 0 6px' }}>Apps de delivery (iFood e 99Food)</h4>
+      <h4 style={{ margin: '0 0 6px' }}>Apps de delivery e marketplace (iFood, 99Food e Mercado Livre)</h4>
       <p className="cl-sub" style={{ margin: '0 0 10px' }}>Credenciais do <b>app da Calutec</b> no portal de cada plataforma, valendo para todas as empresas. O segredo fica criptografado no banco e nunca volta para o navegador. Trocar o app de um ambiente obriga as lojas daquele ambiente a conectar de novo.</p>
       {!cfg ? <p className="muted">Carregando…</p> : (
         <>

@@ -42,6 +42,7 @@ const financeiroRoutes = require('./routes/financeiro.routes');
 const webhooksRoutes = require('./routes/webhooks.routes');
 const lojaPublicaRoutes = require('./routes/loja.publica.routes');
 const lojaVirtualRoutes = require('./routes/lojaVirtual.routes');
+const mercadoLivreRoutes = require('./routes/mercadoLivre.routes');
 const { router: complementosRoutes } = require('./routes/complementos.routes');
 
 const app = express();
@@ -66,6 +67,7 @@ app.get('/health', (req, res) => res.json({ status: 'ok' }));
 app.use('/api/auth', authRoutes);
 // API publica do site da loja virtual (chave da loja; sem login do sistema).
 app.use('/api/loja/v1', lojaPublicaRoutes);
+app.use('/api', mercadoLivreRoutes.publicoRouter); // volta do login do Mercado Livre (publica, com state assinado)
 // Agenda publica de eventos (chave publica da empresa): o site do cliente busca os eventos e o pop-up.
 app.use('/api/agenda/v1', agendaPublicaRoutes);
 
@@ -83,6 +85,7 @@ app.use('/api', authRequired, integracoesRoutes);
 app.use('/api', authRequired, financeiroRoutes);
 app.use('/api', authRequired, require('./routes/formasPagamento.routes'));
 app.use('/api', authRequired, lojaVirtualRoutes);
+app.use('/api', authRequired, mercadoLivreRoutes.router);
 app.use('/api', authRequired, salesRoutes);
 app.use('/api', authRequired, reportsRoutes);
 app.use('/api', authRequired, ordersRoutes);

@@ -32,6 +32,7 @@ import Suppliers from './pages/Suppliers.jsx';
 import Reports from './pages/Reports.jsx';
 import Financeiro from './pages/Financeiro.jsx';
 import LojaVirtual from './pages/LojaVirtual.jsx';
+import MercadoLivre from './pages/MercadoLivre.jsx';
 import Locations from './pages/Locations.jsx';
 import FormasPagamento from './pages/FormasPagamento.jsx';
 import Master from './pages/Master.jsx';
@@ -286,6 +287,7 @@ export default function App() {
       <Route path="/relatorios" element={<Private area="Relatorios"><Reports /></Private>} />
       <Route path="/financeiro/*" element={<Private area="Financeiro"><Financeiro /></Private>} />
       <Route path="/loja-virtual/*" element={<Private area="LojaVirtual"><LojaVirtual /></Private>} />
+      <Route path="/mercado-livre/*" element={<Private area="LojaVirtual"><MercadoLivre /></Private>} />
       <Route path="*" element={<Inicial />} />
     </Routes>
     </>

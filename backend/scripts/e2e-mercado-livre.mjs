@@ -1,0 +1,161 @@
+// e2e do Mercado Livre (etapas 1 e 2): app no Master, conectar a conta (OAuth), central de anuncios com checklist,
+// regras de categoria, ficha tecnica, comissao, publicar, sincronizar estoque/preco/situacao, pausar, moderacao,
+// renovacao do token e permissoes.
+// Precisa: simulador (npm run ml:simulador, porta 4994) e no .env ML_API_URL/ML_AUTH_URL=http://localhost:4994 e
+// ML_VARREDURA_SEGUNDOS=2. Banco recem-criado (migrate + seed). Uso: npm run test:e2e:mercado-livre
+import 'dotenv/config';
+import pg from 'pg';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { tokenDoMasterComDoisFatores } from './e2e-2fa-helper.mjs';
+
+const raiz = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const B = process.env.API_URL || 'http://localhost:3000';
+const SIM = process.env.ML_SIM_URL || 'http://localhost:4994';
+const prod = new pg.Client({ connectionString: process.env.DATABASE_URL });
+await prod.connect();
+let pass = 0;
+let fail = 0;
+const check = (n, c, i) => { if (c) { pass++; console.log(`  ok   ${n}`); } else { fail++; console.log(`  FALHA ${n} -> ${String(JSON.stringify(i)).slice(0, 600)}`); } };
+async function req(method, url, body, headers = {}, extra = {}) {
+  if (body === null) body = undefined;
+  const res = await fetch(url, { method, headers: { ...(body !== undefined && !Buffer.isBuffer(body) ? { 'content-type': 'application/json' } : {}), ...headers }, body: body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body), ...extra });
+  const t = await res.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
+  return { s: res.status, j, h: res.headers };
+}
+const api = (m, r, b, tok, h = {}) => req(m, `${B}/api${r}`, b, { ...(tok ? { authorization: `Bearer ${tok}` } : {}), ...h });
+const sim = (m, r) => req(m, `${SIM}${r}`);
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+async function ate(fn, ms = 15000) { const fim = Date.now() + ms; while (Date.now() < fim) { const v = await fn(); if (v) return v; await esperar(400); } return null; }
+const itemSim = async (id) => (await sim('GET', '/_sim/itens')).j.find((x) => x.id === id);
+
+const SENHA = crypto.randomBytes(9).toString('base64url');
+spawnSync('node', ['scripts/master.js'], { cwd: raiz, env: { ...process.env, MASTER_EMAIL: 'e2e.ml.master@girostock.local', MASTER_PASSWORD: SENHA, MASTER_NOME: 'E2E ML Master' } });
+const MAS = await tokenDoMasterComDoisFatores(B, 'e2e.ml.master@girostock.local', SENHA);
+const A = (await api('POST', '/auth/login', { email: 'admin@girostock.local', senha: 'admin123' })).j.token;
+const E = (await prod.query(`SELECT tenant_id FROM users WHERE email = 'admin@girostock.local'`)).rows[0].tenant_id;
+const L = Object.fromEntries((await api('GET', '/locations', null, A)).j.map((l) => [l.nome, l.id]));
+await sim('POST', '/_sim/reset');
+await prod.query(`UPDATE config_global SET valor = valor - 'mercadolivre_producao' WHERE chave = 'delivery_credenciais'`);
+
+console.log('\n# 1. Módulo e app');
+check('sem o módulo Mercado Livre -> 403', (await api('GET', '/mercado-livre/conta', null, A)).s === 403);
+check('o módulo precisa da Loja virtual', (await api('PATCH', `/master/empresas/${E}`, { recursos: { mercado_livre: true, loja_virtual: false } }, MAS)).s === 400);
+check('Master liga Loja virtual + Mercado Livre', (await api('PATCH', `/master/empresas/${E}`, { recursos: { loja_virtual: true, mercado_livre: true } }, MAS)).s === 200);
+let ct = await api('GET', '/mercado-livre/conta', null, A);
+check('sem o app da Calutec: conta mostra "app não configurado"', ct.s === 200 && ct.j.app_configurado === false && ct.j.conectado === false, ct.j);
+check('conectar sem o app -> 409', (await api('POST', '/mercado-livre/conectar', {}, A)).s === 409);
+const app = await api('PUT', '/master/config/delivery/mercadolivre_producao', { client_id: 'ML-SIM-APP', client_secret: 'segredo-sim-123' }, MAS);
+check('Master cadastra o app do Mercado Livre (segredo não volta)', app.s === 200 && !JSON.stringify(app.j).includes('segredo-sim-123') && app.j.slots.some((x) => x.slot === 'mercadolivre_producao' && x.configurado), app.j);
+
+console.log('\n# 2. Conectar a conta (OAuth)');
+await api('PUT', '/loja-virtual', { location_id: L.Lanchonete }, A);
+await esperar(5200); // credenciais em cache por 5 s
+const cn = await api('POST', '/mercado-livre/conectar', {}, A);
+check('link de autorização com state assinado', cn.s === 200 && /\/authorization\?/.test(cn.j.url) && /state=/.test(cn.j.url) && /redirect_uri=/.test(cn.j.url), cn.j);
+const negado = await req('GET', `${cn.j.url}&negar=1`, undefined, {}, { redirect: 'manual' });
+const voltaNegada = await req('GET', negado.h.get('location'), undefined, {}, { redirect: 'manual' });
+check('usuário recusa no Mercado Livre: volta com aviso, sem conectar', /\/mercado-livre\?erro=/.test(voltaNegada.h.get('location') || '') && !(await api('GET', '/mercado-livre/conta', null, A)).j.conectado, voltaNegada.h.get('location'));
+const ok1 = await req('GET', cn.j.url, undefined, {}, { redirect: 'manual' });
+const forjado = new URL(ok1.h.get('location')); forjado.searchParams.set('state', 'forjado');
+check('state forjado -> não conecta', /erro=/.test((await req('GET', forjado.toString(), undefined, {}, { redirect: 'manual' })).h.get('location') || ''));
+const cn2 = await api('POST', '/mercado-livre/conectar', {}, A);
+const ida = await req('GET', cn2.j.url, undefined, {}, { redirect: 'manual' });
+const volta = await req('GET', ida.h.get('location'), undefined, {}, { redirect: 'manual' });
+check('volta do Mercado Livre: conecta e leva para a tela', volta.s === 302 && /\/mercado-livre\?conectado=1/.test(volta.h.get('location') || ''), volta.h.get('location'));
+ct = await api('GET', '/mercado-livre/conta', null, A);
+check('conta conectada (apelido) e estoque da loja virtual por padrão', ct.j.conectado && ct.j.conta.apelido === 'LOJA_TESTE_GIRO' && ct.j.conta.location_id === L.Lanchonete, ct.j);
+const linhaConta = (await prod.query(`SELECT access_token_cript, refresh_token_cript FROM ml_contas WHERE tenant_id = $1`, [E])).rows[0];
+check('tokens guardados cifrados', linhaConta && !/APP_USR|TG-/.test(linhaConta.access_token_cript + linhaConta.refresh_token_cript));
+
+console.log('\n# 3. Central de anúncios: checklist e regras');
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+const catRoupa = (await api('POST', '/categories', { nome: 'Bonés' }, A)).j;
+const catBebida = (await api('POST', '/categories', { nome: 'Cervejas' }, A)).j;
+const novo = async (nome, cat, qtd, extra = {}) => (await api('POST', '/products', { nome, categoria_id: cat.id, barcode: `789${String(Math.floor(Math.random() * 1e10)).padStart(10, '0')}`, unidade: 'UN', preco_custo: 20, preco_venda: 49.9, location_id: L.Lanchonete, estoque_inicial: qtd, ...extra }, A)).j;
+const BONE = await novo('Boné Aba Curva Preto', catRoupa, 10);
+const CERV = await novo('Cerveja Lata 350ml', catBebida, 30, { preco_venda: 6, preco_custo: 3 });
+const SEMFOTO = await novo('Boné sem foto', catRoupa, 5);
+const foto = (await api('POST', '/loja-virtual/imagens', png, A, { 'content-type': 'image/png' })).j;
+await api('PUT', `/loja-virtual/produtos/${BONE.id}`, { publicado: true, imagens: [foto.id], descricao: 'Boné aba curva, regulagem atrás, 100% algodão.', peso_kg: 0.2, altura_cm: 12, largura_cm: 20, comprimento_cm: 25 }, A);
+await api('PUT', `/loja-virtual/produtos/${CERV.id}`, { publicado: true, imagens: [foto.id] }, A);
+await prod.query(`UPDATE products SET ncm = '65050090' WHERE id = $1`, [BONE.id]);
+let lista = (await api('GET', '/mercado-livre/anuncios', null, A)).j;
+const lb = () => lista.produtos.find((p) => p.id === BONE.id);
+const lc = () => lista.produtos.find((p) => p.id === CERV.id);
+const ls = () => lista.produtos.find((p) => p.id === SEMFOTO.id);
+check('boné: checklist completo (pronto para publicar)', lb() && lb().checklist.pronto && lb().checklist.pendencias === 0 && lb().estoque_disponivel === 10, lb() && lb().checklist);
+check('sem foto: pendente, mostrando o que falta', ls() && !ls().checklist.pronto && ls().checklist.itens.some((i) => i.chave === 'foto' && !i.ok), ls() && ls().checklist);
+check('cerveja: alerta de produto restrito', lc() && /restrito/.test(lc().checklist.alerta || ''), lc() && lc().checklist);
+const cats = (await api('GET', '/mercado-livre/categorias', null, A)).j;
+check('regras: sugere bloquear a categoria Cervejas', cats.find((c) => c.id === catBebida.id).sugestao_bloquear === true && !cats.find((c) => c.id === catRoupa.id).sugestao_bloquear);
+await api('PUT', `/mercado-livre/categorias/${catBebida.id}`, { bloqueada: true }, A);
+lista = (await api('GET', '/mercado-livre/anuncios', null, A)).j;
+check('categoria bloqueada: produto fica de fora', lc().categoria_bloqueada && !lc().checklist.pronto && lista.contagem.bloqueados >= 1, lista.contagem);
+check('filtro "prontos" traz o boné e não a cerveja', ((r) => r.produtos.some((p) => p.id === BONE.id) && !r.produtos.some((p) => p.id === CERV.id))((await api('GET', '/mercado-livre/anuncios?filtro=prontos', null, A)).j));
+check('publicar produto bloqueado -> 422', (await api('PUT', `/mercado-livre/anuncios/${CERV.id}`, { titulo: 'Cerveja Lata 350ml', categoria_id: 'MLB9999' }, A)).s === 422);
+check('publicar sem foto -> 422 explicando', ((r) => r.s === 422 && /foto/.test(r.j.erro))(await api('PUT', `/mercado-livre/anuncios/${SEMFOTO.id}`, { titulo: 'Boné sem foto', categoria_id: 'MLB1234' }, A)));
+
+console.log('\n# 4. Publicar');
+const prep = (await api('GET', `/mercado-livre/anuncios/${BONE.id}/preparar`, null, A)).j;
+check('categoria sugerida pelo Mercado Livre', prep.categorias && prep.categorias[0].id === 'MLB1234' && prep.titulo === 'Boné Aba Curva Preto', prep);
+const ficha = (await api('GET', `/mercado-livre/anuncios/${BONE.id}/ficha?categoria=MLB1234`, null, A)).j;
+const fa = (id) => ficha.atributos.find((a) => a.id === id);
+check('ficha técnica: Marca e Modelo obrigatórios, Cor recomendada; internos fora', fa('BRAND').obrigatorio && fa('MODEL').obrigatorio && fa('COLOR') && !fa('COLOR').obrigatorio && !fa('GTIN') && !fa('INTERNO_X') && ficha.gtin === BONE.barcode, ficha);
+const prev = (await api('POST', `/mercado-livre/anuncios/${BONE.id}/previa`, { preco_modo: 'acrescimo', preco_acrescimo_pct: 10, categoria_id: 'MLB1234', tipo_anuncio: 'gold_special' }, A)).j;
+check('prévia: preço +10% (54,89), comissão 12% + R$ 6 e quanto recebe', prev.preco === 54.89 && prev.comissao === 12.59 && prev.recebe === 42.3, prev);
+const base = { titulo: 'Boné Aba Curva Preto', categoria_id: 'MLB1234', categoria_nome: 'Bonés', tipo_anuncio: 'gold_special', preco_modo: 'acrescimo', preco_acrescimo_pct: 10, estoque_margem: 2 };
+const semMarca = await api('PUT', `/mercado-livre/anuncios/${BONE.id}`, { ...base, atributos: [{ id: 'MODEL', value_name: 'Aba Curva' }] }, A);
+check('sem a Marca: o Mercado Livre recusa e a mensagem dele aparece', semMarca.s === 422 && /BRAND/.test(semMarca.j.erro), semMarca.j);
+check('o que foi escolhido fica salvo (com o erro)', (await prod.query(`SELECT situacao, ultimo_erro FROM ml_anuncios WHERE product_id = $1`, [BONE.id])).rows[0].situacao === 'erro');
+const pub = await api('PUT', `/mercado-livre/anuncios/${BONE.id}`, { ...base, atributos: [{ id: 'BRAND', value_name: 'GiroCaps' }, { id: 'MODEL', value_name: 'Aba Curva' }, { id: 'COLOR', value_id: '52049' }] }, A);
+check('publicado: ativo, com o código do anúncio', pub.s === 200 && pub.j.anuncio.situacao === 'ativo' && /^MLB\d+$/.test(pub.j.anuncio.item_id), pub.j);
+const ITEM = pub.j.anuncio.item_id;
+let it = await itemSim(ITEM);
+check('no Mercado Livre: preço com acréscimo, estoque menos a margem (10 - 2)', it.price === 54.89 && it.available_quantity === 8 && it.listing_type_id === 'gold_special', it);
+check('fotos do GiroStock, código de barras, SKU e medidas da embalagem', /\/api\/loja\/v1\/imagens\//.test(it.pictures[0].source) && it.attributes.some((a) => a.id === 'GTIN' && a.value_name === BONE.barcode)
+  && it.attributes.some((a) => a.id === 'SELLER_PACKAGE_WEIGHT' && a.value_name === '200 g') && it.attributes.some((a) => a.id === 'SELLER_SKU'), it.attributes);
+check('descrição enviada', /algodão/.test(it.descricao || ''));
+
+console.log('\n# 5. Sincronização');
+await api('POST', `/products/${BONE.id}/stock-adjustment`, { location_id: L.Lanchonete, novo_saldo: 6, motivo: 'e2e ml' }, A);
+check('estoque mudou no GiroStock: vai sozinho para o anúncio (6 - 2 = 4)', !!(await ate(async () => (await itemSim(ITEM)).available_quantity === 4)));
+await api('PUT', `/products/${BONE.id}`, { preco_venda: 59.9 }, A);
+check('preço do produto mudou: anúncio acompanha (+10% = 65,89)', !!(await ate(async () => (await itemSim(ITEM)).price === 65.89)));
+await api('POST', `/products/${BONE.id}/stock-adjustment`, { location_id: L.Lanchonete, novo_saldo: 2, motivo: 'e2e ml' }, A);
+check('acabou (2 - margem 2 = 0): o Mercado Livre pausa e o GiroStock mostra', !!(await ate(async () => { const a = (await api('GET', '/mercado-livre/anuncios?filtro=anunciados', null, A)).j.produtos.find((p) => p.id === BONE.id).anuncio; return a.situacao === 'pausado' && a.sub_situacao === 'out_of_stock'; })));
+await api('POST', `/products/${BONE.id}/stock-adjustment`, { location_id: L.Lanchonete, novo_saldo: 9, motivo: 'e2e ml' }, A);
+check('voltou o estoque: anúncio volta a ficar ativo', !!(await ate(async () => (await api('GET', '/mercado-livre/anuncios?filtro=anunciados', null, A)).j.produtos.find((p) => p.id === BONE.id).anuncio.situacao === 'ativo')));
+check('sincronizar agora (botão)', ((r) => r.s === 200 && typeof r.j.enviados === 'number')(await api('POST', '/mercado-livre/sincronizar', {}, A)));
+
+console.log('\n# 6. Pausar, moderação e encerramento');
+check('pausar pelo GiroStock', (await api('POST', `/mercado-livre/anuncios/${BONE.id}/pausar`, {}, A)).s === 200 && (await itemSim(ITEM)).status === 'paused');
+await api('POST', `/products/${BONE.id}/stock-adjustment`, { location_id: L.Lanchonete, novo_saldo: 12, motivo: 'e2e ml' }, A);
+await ate(async () => (await itemSim(ITEM)).available_quantity === 10);
+check('pausado pela loja: a sincronização não reativa (mesmo com estoque)', (await itemSim(ITEM)).status === 'paused' && (await itemSim(ITEM)).available_quantity === 10);
+check('reativar', (await api('POST', `/mercado-livre/anuncios/${BONE.id}/reativar`, {}, A)).s === 200 && (await itemSim(ITEM)).status === 'active');
+await sim('POST', `/_sim/itens/${ITEM}/moderar`);
+check('Mercado Livre colocou em revisão: aparece no GiroStock', !!(await ate(async () => (await api('GET', '/mercado-livre/anuncios?filtro=anunciados', null, A)).j.produtos.find((p) => p.id === BONE.id).anuncio.situacao === 'em_revisao')));
+check('anúncio publicado não pode ser descartado -> 409', (await api('DELETE', `/mercado-livre/anuncios/${BONE.id}`, null, A)).s === 409);
+await sim('POST', `/_sim/itens/${ITEM}/encerrar`);
+check('encerrado no Mercado Livre: aparece como encerrado', !!(await ate(async () => (await api('GET', '/mercado-livre/anuncios?filtro=anunciados', null, A)).j.produtos.find((p) => p.id === BONE.id).anuncio.situacao === 'encerrado')));
+check('encerrado: pode tirar do GiroStock', (await api('DELETE', `/mercado-livre/anuncios/${BONE.id}`, null, A)).s === 204);
+
+console.log('\n# 7. Token, permissões e desconectar');
+await prod.query(`UPDATE ml_contas SET expira_em = now() WHERE tenant_id = $1`, [E]);
+const antes = (await sim('GET', '/_sim/eventos')).j.filter((e) => e.tipo === 'token_renovado').length;
+check('token vencendo: renova sozinho e segue funcionando', (await api('GET', `/mercado-livre/anuncios/${SEMFOTO.id}/preparar`, null, A)).s === 200 && (await sim('GET', '/_sim/eventos')).j.filter((e) => e.tipo === 'token_renovado').length === antes + 1
+  && new Date((await prod.query(`SELECT expira_em FROM ml_contas WHERE tenant_id = $1`, [E])).rows[0].expira_em) > new Date(Date.now() + 3600e3));
+const cx = await api('POST', '/users', { nome: 'Caixa ML', email: `cx.ml.${Date.now()}@girostock.local`, senha: 'Senha123!', perfil: 'Caixa/Operador', location_id: L.Lanchonete }, A);
+const TCX = (await api('POST', '/auth/login', { email: cx.j.email, senha: 'Senha123!' })).j.token;
+check('perfil sem a Loja virtual (Caixa) não acessa -> 403', (await api('GET', '/mercado-livre/anuncios', null, TCX)).s === 403);
+check('trocar o estoque do Mercado Livre para outro estabelecimento', ((r) => r.s === 200 && r.j.conta.location_id === L.Distribuidora)(await api('PUT', '/mercado-livre/conta/estoque', { location_id: L.Distribuidora }, A)));
+const aud = (await prod.query(`SELECT DISTINCT acao FROM audit_logs WHERE acao LIKE 'ml_%'`)).rows.map((r) => r.acao);
+check('auditoria (conectar, publicar, pausar, regra de categoria)', ['ml_conectar', 'ml_anuncio_publicar', 'ml_anuncio_pausar', 'ml_categoria_regra'].every((a) => aud.includes(a)), aud);
+check('desconectar', ((r) => r.s === 200 && r.j.conectado === false)(await api('DELETE', '/mercado-livre/conta', null, A)));
+
+console.log(`\n${pass} ok, ${fail} falha(s)`);
+await prod.end();
+process.exit(fail ? 1 : 0);

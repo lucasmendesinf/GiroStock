@@ -20,6 +20,7 @@ export const TELAS = [
   { path: '/relatorios', label: 'Relatórios', area: 'Relatorios' },
   { path: '/financeiro', label: 'Financeiro', area: 'Financeiro' },
   { path: '/loja-virtual', label: 'Loja virtual', area: 'LojaVirtual' },
+  { path: '/mercado-livre', label: 'Mercado Livre', area: 'LojaVirtual', modulo: 'mercado_livre', exigeModulo: true },
 ];
 
 // Modulo contratado pela empresa (PDV, Lanchonete, Pedidos...). Sessao antiga sem `modulos` = tudo liberado (o servidor confere de novo).

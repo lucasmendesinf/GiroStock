@@ -12,6 +12,8 @@ const SLOTS = {
   ifood_teste: { plataforma: 'ifood', ambiente: 'teste', env: ['IFOOD_TESTE_CLIENT_ID', 'IFOOD_TESTE_CLIENT_SECRET'] },
   '99food_producao': { plataforma: '99food', ambiente: 'producao', env: ['FOOD99_APP_ID', 'FOOD99_APP_SECRET'] },
   '99food_teste': { plataforma: '99food', ambiente: 'teste', env: ['FOOD99_TESTE_APP_ID', 'FOOD99_TESTE_APP_SECRET'] },
+  // Mercado Livre: um app so (os testes usam os "usuarios de teste" do proprio Mercado Livre, na mesma API)
+  mercadolivre_producao: { plataforma: 'mercadolivre', ambiente: 'producao', env: ['ML_CLIENT_ID', 'ML_CLIENT_SECRET'] },
 };
 
 // O GiroStock e o admin sao processos separados: quem so le enxerga a mudanca em ate 5 s.

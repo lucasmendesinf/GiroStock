@@ -14,6 +14,7 @@ require('./services/suporteTeste').iniciarVarredura(); // "Testar sem gravar" do
 ifood.iniciarPolling(); // pedidos do iFood a cada 30 s (so com IFOOD_CLIENT_ID/IFOOD_CLIENT_SECRET configurados)
 lojaVirtual.iniciarVarredura(); // loja virtual: confere Pix/cartão pendentes e cancela os não pagos no prazo (a cada 60 s)
 require('./services/codigoLogin').validarInicializacao().catch((err) => console.error('login por código (cardápio): não foi possível ler a configuração', err.message)); // login por codigo da loja
+require('./services/mercadoLivre').iniciarVarredura(); // Mercado Livre: estoque/preco para os anuncios e a situacao deles (a cada 2 min)
 lojaVirtual.iniciarVarreduraEnvios(); // loja virtual: acompanha as etiquetas do Melhor Envio (rastreio e entrega, a cada 15 min)
 app.listen(port, () => {
   console.log(`GiroStock API rodando na porta ${port}`);

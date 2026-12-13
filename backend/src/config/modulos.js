@@ -53,6 +53,11 @@ const MODULOS = [
     areas: ['LojaVirtual'],
   },
   {
+    chave: 'mercado_livre', nome: 'Mercado Livre', padrao: false, disponivel: true, requer: ['loja_virtual'],
+    descricao: 'Publica os produtos da loja virtual no Mercado Livre (categoria, fotos, ficha técnica) com estoque e preço sincronizados; produtos de categorias proibidas ficam de fora.',
+    areas: [],
+  },
+  {
     chave: 'nota_fiscal', nome: 'Nota fiscal (NFC-e)', padrao: false, disponivel: true, requer: ['pdv'],
     descricao: 'Cupom fiscal eletrônico (NFC-e) emitido direto na SEFAZ, sem custo por nota: configuração fiscal por loja (certificado A1, CSC), ambiente de teste, perfis fiscais e "cupom fiscal ou só cupom" no PDV.',
     areas: [],

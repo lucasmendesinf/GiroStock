@@ -525,6 +525,8 @@ async function transmitirDevolucao(user, id, { simular } = {}) {
 // propria, 5101) ou 6108 (demais).
 const cfopInterestadual = (cfop) => (String(cfop) === '5101' ? '6107' : '6108');
 const T_PAG_SITE = { pix: '17', cartao: '03' };
+// Mercado Livre (Ebazar.com.br Ltda) como intermediador da venda. A CONFIRMAR com o contador/SEFAZ (ML_INTERMEDIADOR_CNPJ troca).
+const ML_CNPJ = '03007331000141';
 
 // O que falta para a NF-e (nao precisa de CSC, que e so da NFC-e).
 function pendenciasNFe(c) {
@@ -544,7 +546,7 @@ async function ibgeDoCep(cep) {
   try {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), 6000);
-    const r = await fetch(`https://viacep.com.br/ws/${d}/json/`, { signal: ctl.signal }).finally(() => clearTimeout(t));
+    const r = await fetch(`${(process.env.VIACEP_URL || 'https://viacep.com.br').replace(/\/+$/, '')}/ws/${d}/json/`, { signal: ctl.signal }).finally(() => clearTimeout(t));
     const j = await r.json();
     return j && /^\d{7}$/.test(String(j.ibge || '')) ? String(j.ibge) : null;
   } catch (err) {
@@ -554,7 +556,8 @@ async function ibgeDoCep(cep) {
 
 async function dadosDoPedido(db, tenantId, orderId) {
   const o = (await db.query(
-    `SELECT o.*, a.cpf AS conta_cpf, a.email AS conta_email FROM orders o LEFT JOIN lv_contas a ON a.id = o.lv_conta_id
+    `SELECT o.*, a.cpf AS conta_cpf, a.email AS conta_email, mc.apelido AS ml_conta_apelido, mc.ml_user_id AS ml_conta_id
+     FROM orders o LEFT JOIN lv_contas a ON a.id = o.lv_conta_id LEFT JOIN ml_contas mc ON mc.tenant_id = o.tenant_id AND o.origem = 'mercado_livre'
      WHERE o.id = $1 AND o.tenant_id = $2`, [orderId, tenantId]
   )).rows[0];
   if (!o) throw new HttpError(404, 'pedido não encontrado');
@@ -574,7 +577,8 @@ async function dadosDoPedido(db, tenantId, orderId) {
 
 // Monta a nota do pedido (sem gastar numero se faltar algo).
 async function notaDoPedido(c, { o, itens }) {
-  if (!o.frete_servico_id) throw new HttpError(409, 'a NF-e de venda é para pedidos enviados por transportadora');
+  const doMl = o.origem === 'mercado_livre';
+  if (!o.frete_servico_id && !doMl) throw new HttpError(409, 'a NF-e de venda é para pedidos enviados por transportadora');
   if (!itens.length) throw new HttpError(409, 'pedido sem itens');
   const dest = o.frete_destino || {};
   const doc = digitos(dest.documento || o.conta_cpf);
@@ -611,9 +615,13 @@ async function notaDoPedido(c, { o, itens }) {
     },
     itens: itensNota,
     transp: { nome: o.frete_servico_nome || null, volumes: Math.max(pacotes.length, 1), peso_kg: peso > 0 ? peso : null },
-    pagamentos: [{ tPag: T_PAG_SITE[o.pagamento_online] || '99', valor: total, xPag: T_PAG_SITE[o.pagamento_online] ? null : 'Pagamento online' }],
+    pagamentos: [{ tPag: T_PAG_SITE[o.pagamento_online] || '99', valor: total, xPag: T_PAG_SITE[o.pagamento_online] ? null : doMl ? 'Pagamento no Mercado Livre' : 'Pagamento online' }],
     total,
-    infCpl: `Pedido nº ${o.numero} da loja online${o.frete_servico_nome ? ` - envio: ${o.frete_servico_nome}` : ''} - GiroStock`,
+    // venda em marketplace: o Mercado Livre e o intermediador (CNPJ dele e o cadastro da loja nele) - NT 2020.006
+    ...(doMl ? { intermediador: { cnpj: process.env.ML_INTERMEDIADOR_CNPJ || ML_CNPJ, id_cadastro: o.ml_conta_apelido || o.ml_conta_id || 'mercadolivre' } } : {}),
+    infCpl: doMl
+      ? `Venda no Mercado Livre nº ${o.origem_externa_id} (pedido nº ${o.numero}) - envio: Mercado Envios - GiroStock`
+      : `Pedido nº ${o.numero} da loja online${o.frete_servico_nome ? ` - envio: ${o.frete_servico_nome}` : ''} - GiroStock`,
   };
 }
 

@@ -44,6 +44,13 @@ router.get('/whatsapp', (req, res) => {
   if (req.query['hub.mode'] === 'subscribe' && token && req.query['hub.verify_token'] === token) return res.status(200).send(String(req.query['hub.challenge'] || ''));
   return res.status(403).send('verificação recusada');
 });
+// Mercado Livre: aviso de venda/envio ({ topic, resource, user_id }). Responde na hora (o Mercado Livre exige rapidez) e
+// busca os dados pela API com o token da empresa: o aviso e so uma dica, nao confiamos no corpo.
+router.post('/mercadolivre', express.json({ limit: '100kb' }), async (req, res) => {
+  res.status(200).json({ ok: true });
+  require('../services/mercadoLivreVendas').receberAviso(req.body).catch((err) => console.error('mercado livre: aviso', err.message));
+});
+
 router.post('/whatsapp', express.raw({ type: () => true, limit: '2mb' }), async (req, res) => {
   try {
     res.status(200).json(await whatsapp.receberWebhook(Buffer.isBuffer(req.body) ? req.body : Buffer.from(''), req.get('x-hub-signature-256')));

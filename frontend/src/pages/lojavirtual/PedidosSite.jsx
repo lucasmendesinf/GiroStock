@@ -14,7 +14,7 @@ const FILTROS = [
 ];
 const COR = { a_preparar: 'warn', aguardando_pagamento: '', em_separacao: 'warn', aguardando_envio: 'warn', pronto_retirada: 'ok', enviado: 'ok', entregue: 'ok', retirado: 'ok', cancelado: 'err' };
 const TRANSPORTADORAS = ['Correios', 'Jadlog', 'Loggi', 'J&T Express', 'Total Express', 'Azul Cargo', 'Entrega própria'];
-const METODO = { pix: 'Pix', cartao: 'Cartão' };
+const METODO = { pix: 'Pix', cartao: 'Cartão', mercado_livre: 'Pago no Mercado Livre' };
 const NA_LOJA = { dinheiro: 'Dinheiro', pix: 'Pix', cartao: 'Cartão' };
 const SIT_PAG = { aprovado: 'pago', pendente: 'aguardando', recusado: 'recusado', expirado: 'expirado', estornado: 'estornado' };
 
@@ -26,17 +26,18 @@ export function rotuloAcao(p) {
   return null;
 }
 const pagamentoTexto = (pg, tipo) => (pg.tipo === 'online'
-  ? `${METODO[pg.metodo] || pg.metodo} pelo site · ${SIT_PAG[pg.situacao] || pg.situacao}`
+  ? (pg.metodo === 'mercado_livre' ? METODO.mercado_livre : `${METODO[pg.metodo] || pg.metodo} pelo site · ${SIT_PAG[pg.situacao] || pg.situacao}`)
   : `${NA_LOJA[pg.forma] || pg.forma || 'A combinar'} na ${tipo === 'entrega' ? 'entrega' : 'retirada'}${pg.pago ? ' · pago' : ''}`);
 
 export default function PedidosSite({ config, onMudou }) {
   const toast = useToast();
   const [filtro, setFiltro] = useState('abertos');
+  const [canal, setCanal] = useState('');
   const [busca, setBusca] = useState('');
   const [dados, setDados] = useState(null);
   const [aberto, setAberto] = useState(null);
-  const carregar = useCallback(() => api.get(`/loja-virtual/pedidos?situacao=${filtro}${busca.trim() ? `&busca=${encodeURIComponent(busca.trim())}` : ''}`)
-    .then(setDados).catch((err) => toast.erro(err)), [filtro, busca, toast]);
+  const carregar = useCallback(() => api.get(`/loja-virtual/pedidos?situacao=${filtro}${canal ? `&canal=${canal}` : ''}${busca.trim() ? `&busca=${encodeURIComponent(busca.trim())}` : ''}`)
+    .then(setDados).catch((err) => toast.erro(err)), [filtro, canal, busca, toast]);
   useEffect(() => { const t = setTimeout(carregar, busca ? 250 : 0); return () => clearTimeout(t); }, [carregar, busca]);
   // Atualiza sozinho: a cada 15 s, na hora em que chega pedido novo (aviso lateral) e ao voltar para a aba.
   useEffect(() => {
@@ -69,6 +70,11 @@ export default function PedidosSite({ config, onMudou }) {
           </button>
         ))}
       </div>
+      <div className="botoes-linha" style={{ marginBottom: 6 }}>
+        <select value={canal} onChange={(e) => setCanal(e.target.value)} aria-label="Canal">
+          <option value="">Todos os canais</option><option value="site">Site da loja</option><option value="mercado_livre">Mercado Livre</option>
+        </select>
+      </div>
       <input type="search" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar por nº, cliente, telefone ou rastreio" aria-label="Buscar pedido" style={{ width: '100%' }} />
       {!dados ? <p className="muted">Carregando…</p> : dados.pedidos.length === 0 ? <Vazio>Nenhum pedido {busca ? 'encontrado' : 'nesta situação'}.</Vazio> : (
         <div className="tabela-wrap" style={{ marginTop: 10 }}>
@@ -77,9 +83,9 @@ export default function PedidosSite({ config, onMudou }) {
             <tbody>
               {dados.pedidos.map((p) => (
                 <tr key={p.id} className="linha-clicavel" onClick={() => setAberto(p.id)}>
-                  <td><b>nº {p.numero}</b><div className="celula-sub">{dataHora(p.criado_em)}</div></td>
+                  <td><b>nº {p.numero}</b>{p.canal === 'mercado_livre' && <span className="canal-ml">Mercado Livre</span>}<div className="celula-sub">{dataHora(p.criado_em)}</div></td>
                   <td>{p.cliente_nome}<div className="celula-sub">{fmtTel(p.cliente_telefone)}</div></td>
-                  <td>{p.tipo === 'entrega' ? (p.frete ? p.frete.servico : 'Entrega da loja') : 'Retirada'}<div className="celula-sub">{p.itens} {p.itens === 1 ? 'item' : 'itens'}{p.frete && p.frete.etiqueta ? ' · etiqueta ok' : ''}</div></td>
+                  <td>{p.tipo === 'entrega' ? (p.frete ? p.frete.servico : p.ml ? `Mercado Envios${p.ml.envio_status_nome ? ` · ${p.ml.envio_status_nome}` : ''}` : 'Entrega da loja') : 'Retirada'}<div className="celula-sub">{p.itens} {p.itens === 1 ? 'item' : 'itens'}{p.frete && p.frete.etiqueta ? ' · etiqueta ok' : ''}</div></td>
                   <td className="num">{brl(p.total)}</td>
                   <td>{pagamentoTexto(p.pagamento, p.tipo)}</td>
                   <td><span className={`ped-pill ${COR[p.situacao] || ''}`}>{p.situacao_nome}</span>{p.rastreio && p.rastreio.codigo && <div className="celula-sub">{p.rastreio.codigo}</div>}</td>
@@ -134,6 +140,35 @@ function NotaDoPedido({ p, salvando, onEmitir }) {
   );
 }
 
+// Venda do Mercado Livre: numero, comprador, Mercado Envios, tarifa, quanto a loja recebe, XML da nota e a etiqueta.
+function VendaMl({ p }) {
+  const toast = useToast();
+  const m = p.ml;
+  async function etiqueta() {
+    const janela = window.open('', '_blank');
+    try {
+      const res = await fetch(`/api/loja-virtual/pedidos/${p.id}/etiqueta-ml`, { headers: { Authorization: `Bearer ${localStorage.getItem('girostock_token')}` } });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).erro || 'etiqueta indisponível');
+      const url = URL.createObjectURL(await res.blob());
+      if (janela) janela.location = url; else window.open(url, '_blank');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) { if (janela) janela.close(); toast.erro(err); }
+  }
+  return (
+    <div className="lv-etiqueta">
+      <div style={{ flex: 1, minWidth: 220 }}>
+        <div className="field-label">Venda no Mercado Livre</div>
+        <b>nº {m.pedido}</b>{m.comprador ? ` · comprador ${m.comprador}` : ''}
+        <div className="celula-sub">Mercado Envios{m.envio_status_nome ? `: ${m.envio_status_nome}` : ''}{m.logistica === 'fulfillment' ? ' (Full: o Mercado Livre envia)' : ''}</div>
+        <div className="celula-sub">Tarifa do Mercado Livre: {brl(m.tarifa)}{m.frete_vendedor > 0 ? ` · frete pago pela loja: ${brl(m.frete_vendedor)}` : ''} · <b>você recebe {brl(m.recebe)}</b></div>
+        {m.nota_enviada_em ? <div className="celula-sub texto-ok">XML da NF-e enviado ao Mercado Livre</div> : m.nota_erro ? <div className="celula-sub texto-erro">XML não enviado: {m.nota_erro}</div> : null}
+        {p.status !== 'cancelado' && p.status !== 'finalizado' && <div className="celula-sub">Cancelamento é feito no Mercado Livre; o GiroStock acompanha sozinho.</div>}
+      </div>
+      {m.envio && m.logistica !== 'fulfillment' && !['cancelado'].includes(p.situacao) && <button type="button" onClick={etiqueta}>Etiqueta do Mercado Envios</button>}
+    </div>
+  );
+}
+
 function DetalhePedido({ id, config, onClose, onMudou }) {
   const toast = useToast();
   const [p, setP] = useState(null);
@@ -160,7 +195,7 @@ function DetalhePedido({ id, config, onClose, onMudou }) {
     try { const r = await api.get(`/loja-virtual/pedidos/${p.id}/etiqueta`); if (janela) janela.location = r.url; else window.location.href = r.url; } catch (err) { if (janela) janela.close(); toast.erro(err); }
   }
   function avancar() {
-    if (p.proxima === 'saiu_entrega' && etiqueta) return executar(() => api.post(`/loja-virtual/pedidos/${p.id}/avancar`, { para: 'saiu_entrega' }), 'Pedido enviado: o cliente foi avisado');
+    if (p.proxima === 'saiu_entrega' && (etiqueta || p.canal === 'mercado_livre')) return executar(() => api.post(`/loja-virtual/pedidos/${p.id}/avancar`, { para: 'saiu_entrega' }), p.canal === 'mercado_livre' ? 'Marcado como enviado (Mercado Envios)' : 'Pedido enviado: o cliente foi avisado');
     if (p.proxima === 'saiu_entrega') return setEnvio({ transportadora: p.frete ? p.frete.servico : 'Correios', rastreio_codigo: '', rastreio_url: '' });
     const corpo = { para: p.proxima };
     if (precisaForma) {
@@ -216,6 +251,7 @@ function DetalhePedido({ id, config, onClose, onMudou }) {
         )}
         {precisaForma && <p className="form-hint" style={{ margin: 0 }}>O pagamento é recebido na {p.tipo === 'entrega' ? 'entrega' : 'retirada'}: a venda entra no caixa aberto da loja.</p>}
 
+        {p.ml && <VendaMl p={p} />}
         {p.nfe && <NotaDoPedido p={p} salvando={salvando} onEmitir={() => executar(() => api.post(`/loja-virtual/pedidos/${p.id}/nfe`), 'NF-e enviada à SEFAZ')} />}
 
         {p.frete && (

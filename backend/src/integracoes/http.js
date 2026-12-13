@@ -22,14 +22,25 @@ class ErroPlataforma extends Error {
 }
 
 // opcoes: { headers, json (corpo JSON), jsonTexto (corpo JSON ja montado), form (objeto -> x-www-form-urlencoded),
-//          interpretar (texto -> objeto; padrao JSON.parse), timeoutMs }
+//          interpretar (texto -> objeto; padrao JSON.parse), timeoutMs,
+//          arquivo: { campo, nome, tipo, conteudo (Buffer|texto) } -> multipart/form-data com um arquivo,
+//          bruto: true -> corpo da resposta como Buffer (PDF, imagem) quando o status for 2xx }
 // Devolve { status, corpo } (corpo ja interpretado como JSON quando possivel). Erro de rede -> ErroPlataforma(0).
 function requisicao(metodo, endereco, opcoes = {}) {
   const url = new URL(endereco);
   const cliente = url.protocol === 'http:' ? http : https;
   const headers = { accept: 'application/json', 'accept-encoding': 'identity', ...(opcoes.headers || {}) };
   let corpo = null;
-  if (opcoes.form) {
+  if (opcoes.arquivo) {
+    const a = opcoes.arquivo;
+    const limite = `----girostock${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+    corpo = Buffer.concat([
+      Buffer.from(`--${limite}\r\nContent-Disposition: form-data; name="${a.campo}"; filename="${a.nome}"\r\nContent-Type: ${a.tipo || 'application/octet-stream'}\r\n\r\n`),
+      Buffer.isBuffer(a.conteudo) ? a.conteudo : Buffer.from(String(a.conteudo)),
+      Buffer.from(`\r\n--${limite}--\r\n`),
+    ]);
+    headers['content-type'] = `multipart/form-data; boundary=${limite}`;
+  } else if (opcoes.form) {
     corpo = new URLSearchParams(opcoes.form).toString();
     headers['content-type'] = 'application/x-www-form-urlencoded';
   } else if (opcoes.jsonTexto !== undefined) {
@@ -45,6 +56,10 @@ function requisicao(metodo, endereco, opcoes = {}) {
       const partes = [];
       res.on('data', (c) => partes.push(c));
       res.on('end', () => {
+        if (opcoes.bruto && res.statusCode >= 200 && res.statusCode < 300) {
+          resolve({ status: res.statusCode, corpo: Buffer.concat(partes), tipo: res.headers['content-type'] || '' });
+          return;
+        }
         const texto = textoDe(Buffer.concat(partes), res.headers['content-encoding']);
         let dados = texto;
         if (texto) { try { dados = (opcoes.interpretar || JSON.parse)(texto); } catch { /* texto puro */ } } else dados = null;

@@ -421,7 +421,7 @@ async function varrer() {
   try {
     const { rows } = await db().query(`SELECT c.tenant_id FROM ml_contas c JOIN tenants t ON t.id = c.tenant_id WHERE t.status = 'ativa'`);
     for (const r of rows) {
-      try { await sincronizarEmpresa(r.tenant_id); } catch (err) {
+      try { await sincronizarEmpresa(r.tenant_id); await require('./mercadoLivreVendas').varrerEmpresa(r.tenant_id); } catch (err) {
         await db().query(`UPDATE ml_contas SET ultimo_erro = $2, ultimo_erro_em = now() WHERE tenant_id = $1`, [r.tenant_id, String(err.message).slice(0, 300)]).catch(() => {});
       }
     }

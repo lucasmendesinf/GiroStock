@@ -2220,3 +2220,4 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .ml-regra span:first-of-type { flex: 1; }
 .ml-busca { min-width: 260px; padding: 9px 12px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--panel-alt); color: var(--ivory); font-size: 13px; }
 .ml-tabela a { color: var(--gold-light); }
+.canal-ml { display: inline-block; margin-left: 6px; font-size: 10px; font-weight: 800; padding: 1px 7px; border-radius: 999px; background: #ffe600; color: #2d3277; vertical-align: 1px; }

@@ -64,7 +64,9 @@ const SELECT = `
   SELECT o.id, o.numero, o.status, o.tipo, o.endereco, o.taxa_entrega, o.desconto, o.observacao, o.cliente_nome, o.cliente_telefone,
          o.forma_pagamento_prevista, o.troco_para, o.pago, o.pagamento_online, o.pagamento_status, o.cupom_codigo, o.sale_id, o.location_id,
          o.transportadora, o.rastreio_codigo, o.rastreio_url, o.enviado_em, o.criado_em, o.finalizado_em, o.cancelado_em, o.motivo_cancelamento,
-         o.desconto_pix, o.maior_idade_declarada_em, o.nfe_falha,
+         o.desconto_pix, o.maior_idade_declarada_em, o.nfe_falha, o.origem, o.origem_externa_id,
+         o.ml_pack_id, o.ml_shipment_id, o.ml_envio_status, o.ml_envio_substatus, o.ml_logistica, o.ml_tarifa, o.ml_frete_vendedor, o.ml_comprador,
+         o.ml_nota_enviada_em, o.ml_nota_erro,
          o.frete_servico_id, o.frete_servico_nome, o.frete_prazo_dias, o.frete_custo, o.frete_destino, o.frete_volumes, o.me_envio_id, o.me_status, o.me_etiqueta_em,
          a.email AS cliente_email, s.numero AS venda_numero,
          COALESCE((SELECT SUM(oi.subtotal) FROM order_items oi WHERE oi.order_id = o.id), 0) AS subtotal,
@@ -94,14 +96,26 @@ function resumo(o) {
     venda_numero: o.venda_numero || null,
     criado_em: o.criado_em, enviado_em: o.enviado_em, finalizado_em: o.finalizado_em, cancelado_em: o.cancelado_em,
     proxima: ['aguardando_pagamento', 'cancelado'].includes(sit) ? null : proxima(o),
-    pode_cancelar: !['finalizado', 'cancelado'].includes(o.status) && !o.sale_id,
+    // venda do Mercado Livre: cancela-se no Mercado Livre (o GiroStock acompanha)
+    pode_cancelar: !['finalizado', 'cancelado'].includes(o.status) && !o.sale_id && o.origem !== 'mercado_livre',
+    canal: o.origem === 'mercado_livre' ? 'mercado_livre' : 'site',
+    ml: o.origem === 'mercado_livre' ? {
+      pedido: o.origem_externa_id, carrinho: o.ml_pack_id, comprador: o.ml_comprador, envio: o.ml_shipment_id, envio_status: o.ml_envio_status,
+      envio_status_nome: ENVIO_ML[o.ml_envio_status] || o.ml_envio_status || null, envio_substatus: o.ml_envio_substatus, logistica: o.ml_logistica,
+      tarifa: n2(o.ml_tarifa), frete_vendedor: n2(o.ml_frete_vendedor),
+      recebe: n2(Number(o.subtotal) - Number(o.desconto) - Number(o.ml_tarifa || 0) - Number(o.ml_frete_vendedor || 0)),
+      nota_enviada_em: o.ml_nota_enviada_em, nota_erro: o.ml_nota_erro,
+    } : null,
   };
 }
+const ENVIO_ML = { pending: 'aguardando', handling: 'em preparação', ready_to_ship: 'pronto para enviar', shipped: 'a caminho', delivered: 'entregue', not_delivered: 'não entregue', cancelled: 'cancelado' };
 
 async function listar(pool, tenantId, q = {}) {
   const filtro = FILTROS[q.situacao] ? q.situacao : 'abertos';
   const params = [tenantId];
   let where = `o.tenant_id = $1 AND o.lv_fluxo = 'ecommerce'`;
+  if (q.canal === 'mercado_livre') where += ` AND o.origem = 'mercado_livre'`;
+  if (q.canal === 'site') where += ` AND o.origem <> 'mercado_livre'`;
   if (q.busca && String(q.busca).trim()) {
     params.push(`%${String(q.busca).trim()}%`);
     where += ` AND (o.numero::text ILIKE $2 OR o.cliente_nome ILIKE $2 OR o.cliente_telefone ILIKE $2 OR o.rastreio_codigo ILIKE $2)`;
@@ -154,7 +168,7 @@ async function detalhe(pool, tenantId, id) {
   return {
     ...r,
     // NF-e de venda (pedido enviado por transportadora): sai ao marcar "Embalado" ou pelo botao
-    nfe: o.frete_servico_id && (nfeLigada || nota) ? {
+    nfe: (o.frete_servico_id || o.origem === 'mercado_livre') && (nfeLigada || nota) ? {
       ligada: nfeLigada,
       nota: nota ? { id: nota.id, numero: nota.numero, serie: nota.serie, situacao: nota.situacao, motivo: nota.motivo, chave: nota.chave, teste: nota.teste, pendencia: nota.pendencia } : null,
       falha: nota ? null : o.nfe_falha || null, // tentativa que nao chegou a gerar nota (o que corrigir)
@@ -227,6 +241,7 @@ async function avancar(pool, user, id, b = {}) {
     if (!para || b.para !== para) throw new HttpError(409, `não é possível ir de "${SITUACOES[situacao(o)]}" para "${b.para}" neste pedido`);
     if (o.pagamento_online && o.pagamento_status !== 'aprovado') throw new HttpError(409, 'aguardando o pagamento do cliente no site');
     let rastreio = null;
+    if (para === 'saiu_entrega' && o.origem === 'mercado_livre' && !b.transportadora) b = { ...b, transportadora: 'Mercado Envios', rastreio_codigo: b.rastreio_codigo || o.rastreio_codigo || undefined };
     if (para === 'saiu_entrega') {
       // etiqueta do Melhor Envio: transportadora e codigo ja vem da etiqueta (o lojista pode corrigir)
       if (o.me_envio_id && o.me_status !== 'canceled' && !b.transportadora) {
@@ -240,6 +255,8 @@ async function avancar(pool, user, id, b = {}) {
     if (!saleId && (para === 'finalizado' || (para === 'saiu_entrega' && pagoNoSite(o)))) {
       saleId = (await vender(client, user, o, b)).id;
       await fiscal.vincularNotaDoPedido(client, o.id, saleId); // a NF-e do pedido passa a ser da venda
+      // Mercado Livre: a tarifa (e a parte do frete paga pela loja) entra como taxa da forma de pagamento (relatorios: bruto/taxa/liquido)
+      if (o.origem === 'mercado_livre') await client.query(`UPDATE sale_payments SET taxa_valor = $2 WHERE sale_id = $1`, [saleId, n2(Number(o.ml_tarifa || 0) + Number(o.ml_frete_vendedor || 0))]);
     }
     await client.query(
       `UPDATE orders SET status = $2, sale_id = $3, pago = CASE WHEN $3::uuid IS NOT NULL THEN true ELSE pago END, atualizado_em = now(),
@@ -263,12 +280,14 @@ async function avancar(pool, user, id, b = {}) {
     client.release();
   }
   // Embalado (envio por transportadora) com a NF-e ligada: emite a nota (erro fica na nota, para corrigir e reenviar)
-  if (o.status !== 'pronto' && proxima(o) === 'pronto' && o.frete_servico_id) {
+  if (o.status !== 'pronto' && proxima(o) === 'pronto' && (o.frete_servico_id || o.origem === 'mercado_livre')) {
     const nfe = ((await pool.query(`SELECT nfe_envio FROM lv_lojas WHERE tenant_id = $1`, [user.tenantId])).rows[0] || {}).nfe_envio;
     if (nfe) {
       try { await fiscal.emitirNFeDoPedido(user, o.id); } catch (err) { await registrarFalhaNFe(pool, user, o, err); }
     }
   }
+  // Mercado Livre: XML da nota autorizada vai para o Mercado Livre (libera a etiqueta)
+  if (o.origem === 'mercado_livre') await require('./mercadoLivreVendas').enviarNota(user.tenantId, o.id).catch(() => {});
   const atual = await detalhe(pool, user.tenantId, id);
   if (!user.modoTeste) avisarCliente(pool, user.tenantId, atual).catch((err) => console.error('loja virtual: e-mail do pedido', err.message));
   return atual;
@@ -327,6 +346,7 @@ async function cancelarTeste(pool, user, id, motivo) {
 // Compra a etiqueta do servico que o cliente escolheu (saldo da conta do lojista). Depois de separado e pago.
 async function comprarEtiqueta(pool, user, loja, id, b = {}) {
   const o = await carregar(pool, user.tenantId, id);
+  if (o.origem === 'mercado_livre') throw new HttpError(409, 'venda do Mercado Livre: use a etiqueta do Mercado Envios');
   if (!['em_preparo', 'pronto'].includes(o.status)) throw new HttpError(409, 'compre a etiqueta depois de iniciar a separação (e antes de enviar)');
   if (o.pagamento_online && o.pagamento_status !== 'aprovado') throw new HttpError(409, 'aguardando o pagamento do cliente');
   let chave = b.nfe;

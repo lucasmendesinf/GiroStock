@@ -24,10 +24,10 @@ function mensagemDe(corpo) {
   return [corpo.message || corpo.error, ...causas].filter(Boolean).join(' · ').slice(0, 600);
 }
 
-async function chamar(metodo, caminho, { token, json, form, query } = {}) {
+async function chamar(metodo, caminho, { token, json, form, query, arquivo, bruto } = {}) {
   const url = new URL(`${api()}${caminho}`);
   for (const [k, v] of Object.entries(query || {})) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
-  const r = await requisicao(metodo, url.toString(), { headers: token ? { authorization: `Bearer ${token}` } : {}, json, form, timeoutMs: 30000 });
+  const r = await requisicao(metodo, url.toString(), { headers: token ? { authorization: `Bearer ${token}` } : {}, json, form, arquivo, bruto, timeoutMs: 30000 });
   if (r.status >= 200 && r.status < 300) return r.corpo;
   const e = new ErroPlataforma(r.status, `Mercado Livre (${r.status}): ${mensagemDe(r.corpo) || 'falha na operação'}`, r.corpo);
   e.causas = r.corpo && Array.isArray(r.corpo.cause) ? r.corpo.cause : [];
@@ -75,7 +75,22 @@ const atualizar = (token, itemId, campos) => chamar('PUT', `/items/${encodeURICo
 // Varios anuncios de uma vez (ate 20): [{ code, body: { id, status, sub_status, price, available_quantity, permalink } }]
 const varios = (token, ids) => chamar('GET', '/items', { token, query: { ids: ids.join(','), attributes: 'id,status,sub_status,price,available_quantity,permalink' } });
 
+// ---------- vendas (etapa 3) ----------
+const pedido = (token, id) => chamar('GET', `/orders/${encodeURIComponent(id)}`, { token });
+// Vendas recentes da conta: { results: [pedido], paging }
+const buscarPedidos = (token, vendedorId, desde) => chamar('GET', '/orders/search', { token, query: { seller: vendedorId, 'order.date_created.from': desde, sort: 'date_desc', limit: 50 } });
+const envio = (token, id) => chamar('GET', `/shipments/${encodeURIComponent(id)}`, { token });
+// Dados fiscais do comprador (CPF/CNPJ) para a nota
+const faturamento = (token, pedidoId) => chamar('GET', `/orders/${encodeURIComponent(pedidoId)}/billing_info`, { token });
+// Etiqueta do Mercado Envios em PDF (Buffer)
+async function etiqueta(token, envioId) {
+  return chamar('GET', '/shipment_labels', { token, query: { shipment_ids: envioId, response_type: 'pdf' }, bruto: true });
+}
+// XML da NF-e para o Mercado Livre (vai para o pack; sem pack, o proprio pedido)
+const enviarNota = (token, packId, xml, chave) => chamar('POST', `/packs/${encodeURIComponent(packId)}/fiscal_documents`, { token, arquivo: { campo: 'fiscal_document', nome: `${chave || 'nfe'}.xml`, tipo: 'text/xml', conteudo: xml } });
+
 module.exports = {
+  pedido, buscarPedidos, envio, faturamento, etiqueta, enviarNota,
   SITE, configurado, credenciais, urlAutorizacao, trocarCodigo, renovar, eu,
   sugerirCategorias, categoria, atributosDaCategoria, comissao, validar, publicar, descricao, atualizar, varios, ErroPlataforma,
 };

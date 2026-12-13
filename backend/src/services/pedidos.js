@@ -12,7 +12,7 @@ const {
   carregarComposicao, consumoDaLinha, consumoDasLinhas, validarComplementos, precoDosComplementos, idsDeComplementos, saldosDaLoja, faltasDoConsumo,
 } = require('./consumo');
 
-const ORIGENS = ['balcao', 'telefone', 'whatsapp', 'ifood', '99food', 'loja_virtual'];
+const ORIGENS = ['balcao', 'telefone', 'whatsapp', 'ifood', '99food', 'loja_virtual', 'mercado_livre'];
 const FORMAS_PREVISTAS = ['dinheiro', 'cartao', 'cartao_debito', 'cartao_credito', 'pix'];
 const FORMAS_EXTERNAS = [...FORMAS_PREVISTAS, 'online']; // 'online' = pago na plataforma
 
@@ -76,7 +76,8 @@ async function criarPedido(client, user, b, opcoes = {}) {
 
   const local = await getOwned(client, 'locations', locationId, user.tenantId, { columns: 'id, nome, ativo, usa_pedidos' });
   if (!local.ativo) throw new HttpError(400, 'esta loja está inativa');
-  if (!local.usa_pedidos && !(loja && loja.fluxo === 'ecommerce')) throw new HttpError(400, 'esta loja não usa pedidos (ative em Lojas & PDVs)');
+  // loja online e Mercado Livre sao gerenciados em Pedidos do site (nao precisam do "usa pedidos" do balcao)
+  if (!local.usa_pedidos && !(loja && loja.fluxo === 'ecommerce') && origem !== 'mercado_livre') throw new HttpError(400, 'esta loja não usa pedidos (ative em Lojas & PDVs)');
   assertLocationAccess(user, locationId, 'criar pedidos nesta loja');
 
   const ids = [...new Set(linhas.map((l) => l.product_id))];

@@ -11,13 +11,17 @@
 // Ficha: BRAND e MODEL obrigatorios; COLOR recomendado. Titulo com tabaco/cerveja/vape = produto proibido (recusa).
 // Comissao: Classico 12% (+ R$ 6,00 abaixo de R$ 79), Premium 17%.
 // Controle: GET /_sim/itens | GET /_sim/eventos | POST /_sim/itens/{id}/moderar (under_review) | /encerrar | POST /_sim/reset
+// Vendas (etapa 3): POST /_sim/vendas { item_id, quantidade, cpf?, cep? } cria uma venda paga com Mercado Envios;
+//   POST /_sim/envios/{id}/enviar | /entregar; POST /_sim/vendas/{id}/cancelar; GET /_sim/notas (XML recebidos).
+// A etiqueta (/shipment_labels) so sai depois do XML da NF-e (como no Mercado Livre para vendedor com CNPJ).
+// CEP (ViaCEP de mentira, para a nota): GET /ws/{cep}/json/ (VIACEP_URL=http://localhost:4994).
 import http from 'node:http';
 import crypto from 'node:crypto';
 
 const PORTA = Number(process.env.SIM_PORT || 4994);
 const USUARIO = { id: 900001, nickname: 'LOJA_TESTE_GIRO', email: 'loja.teste@mercadolivre.sim', site_id: 'MLB' };
 let estado;
-function reset() { estado = { codigos: new Map(), acessos: new Map(), refresh: new Map(), itens: new Map(), descricoes: new Map(), eventos: [], seq: 1000 }; }
+function reset() { estado = { codigos: new Map(), acessos: new Map(), refresh: new Map(), itens: new Map(), descricoes: new Map(), eventos: [], seq: 1000, pedidos: new Map(), envios: new Map(), notas: new Map(), seqPedido: 2000000000, seqEnvio: 40000000 }; }
 reset();
 const rnd = () => crypto.randomBytes(12).toString('hex');
 const CATS = {
@@ -35,6 +39,7 @@ const ATRIBUTOS = [
   { id: 'INTERNO_X', name: 'Interno', value_type: 'string', tags: { read_only: true } },
 ];
 
+const CEPS = { '20040002': { ibge: '3304557', localidade: 'Rio de Janeiro', uf: 'RJ' }, '01310100': { ibge: '3550308', localidade: 'São Paulo', uf: 'SP' }, '80010000': { ibge: '4106902', localidade: 'Curitiba', uf: 'PR' } };
 function responder(res, status, corpo) {
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(corpo === undefined ? '' : JSON.stringify(corpo));
@@ -93,6 +98,53 @@ http.createServer(async (req, res) => {
     if (m[2] === 'moderar') { it.status = 'under_review'; it.sub_status = ['forbidden']; } else { it.status = 'closed'; it.sub_status = []; }
     return responder(res, 200, publico(it));
   }
+  m = /^\/ws\/(\d{8})\/json\/?$/.exec(p);
+  if (m) return responder(res, 200, CEPS[m[1]] ? { cep: m[1], ...CEPS[m[1]] } : { erro: true });
+  if (p === '/_sim/notas') return responder(res, 200, [...estado.notas.entries()].map(([id, xml]) => ({ id, xml })));
+  if (p === '/_sim/vendas' && req.method === 'POST') {
+    const b = await corpo(req);
+    const it = estado.itens.get(b.item_id);
+    if (!it) return responder(res, 404, { message: 'item not found' });
+    const qtd = Number(b.quantidade || 1);
+    if (it.available_quantity < qtd) return responder(res, 400, { message: 'sem estoque no anúncio' });
+    it.available_quantity -= qtd;
+    const pct = it.listing_type_id === 'gold_pro' ? 17 : 12;
+    const fixo = it.listing_type_id !== 'gold_pro' && it.price < 79 ? 6 : 0;
+    const envioId = ++estado.seqEnvio;
+    const pedidoId = ++estado.seqPedido;
+    const cep = String(b.cep || '20040002');
+    const cidade = CEPS[cep] || { localidade: 'Rio de Janeiro', uf: 'RJ' };
+    estado.envios.set(String(envioId), {
+      id: envioId, order_id: pedidoId, status: 'ready_to_ship', substatus: 'invoice_pending', logistic_type: 'drop_off', tracking_number: null,
+      receiver_address: { receiver_name: 'Marina Compradora', receiver_phone: '21988887777', street_name: 'Rua do Ouvidor', street_number: '50', comment: 'Apto 101',
+        zip_code: cep, city: { name: cidade.localidade }, state: { id: `BR-${cidade.uf}`, name: cidade.uf }, neighborhood: { name: 'Centro' } },
+      shipping_option: { name: 'Padrão', cost: 0, list_cost: b.frete_vendedor ? Number(b.frete_vendedor) : 0 },
+    });
+    const ped = {
+      id: pedidoId, status: 'paid', date_created: new Date().toISOString(), total_amount: Math.round(it.price * qtd * 100) / 100, currency_id: 'BRL', pack_id: b.pack ? 2000000000000 + pedidoId : null,
+      order_items: [{ item: { id: it.id, title: it.title }, quantity: qtd, unit_price: it.price, sale_fee: Math.round((it.price * pct / 100 + fixo) * 100) / 100 }],
+      buyer: { id: 77001, nickname: 'MARINACOMPRA', first_name: 'Marina', last_name: 'Compradora' },
+      shipping: { id: envioId }, payments: [{ id: 555, status: 'approved', total_paid_amount: Math.round(it.price * qtd * 100) / 100 }],
+      cpf: b.cpf === undefined ? '52998224725' : b.cpf,
+    };
+    estado.pedidos.set(String(pedidoId), ped);
+    return responder(res, 201, ped);
+  }
+  m = /^\/_sim\/envios\/([^/]+)\/(enviar|entregar)$/.exec(p);
+  if (m && req.method === 'POST') {
+    const e = estado.envios.get(m[1]);
+    if (!e) return responder(res, 404, { message: 'shipment not found' });
+    if (m[2] === 'enviar') { e.status = 'shipped'; e.substatus = null; e.tracking_number = e.tracking_number || `BR${e.id}ML`; } else { e.status = 'delivered'; e.substatus = null; }
+    return responder(res, 200, e);
+  }
+  m = /^\/_sim\/vendas\/([^/]+)\/cancelar$/.exec(p);
+  if (m && req.method === 'POST') {
+    const o = estado.pedidos.get(m[1]);
+    if (!o) return responder(res, 404, { message: 'order not found' });
+    o.status = 'cancelled';
+    const e = estado.envios.get(String(o.shipping.id)); if (e) e.status = 'cancelled';
+    return responder(res, 200, o);
+  }
   // ---- OAuth ----
   if (p === '/authorization') {
     if (q.client_id !== 'ML-SIM-APP') return responder(res, 400, { message: 'invalid client_id' });
@@ -124,6 +176,39 @@ http.createServer(async (req, res) => {
   // ---- API (precisa do token) ----
   if (!autorizado(req)) return responder(res, 401, { message: 'invalid access token', error: 'unauthorized', status: 401 });
   if (p === '/users/me') return responder(res, 200, USUARIO);
+  // ---- vendas ----
+  if (p === '/orders/search') {
+    const lista = [...estado.pedidos.values()].filter((o) => String(q.seller) === String(USUARIO.id)).sort((a, b) => b.date_created.localeCompare(a.date_created));
+    return responder(res, 200, { results: lista.map(({ cpf, ...o }) => o), paging: { total: lista.length, offset: 0, limit: 50 } });
+  }
+  m = /^\/orders\/(\d+)(\/billing_info)?$/.exec(p);
+  if (m) {
+    const o = estado.pedidos.get(m[1]);
+    if (!o) return responder(res, 404, { message: 'order not found' });
+    if (m[2]) return responder(res, 200, { billing_info: o.cpf ? { doc_type: 'CPF', doc_number: o.cpf } : {} });
+    const { cpf, ...pub } = o;
+    return responder(res, 200, pub);
+  }
+  m = /^\/shipments\/(\d+)$/.exec(p);
+  if (m) { const e = estado.envios.get(m[1]); return e ? responder(res, 200, e) : responder(res, 404, { message: 'shipment not found' }); }
+  if (p === '/shipment_labels') {
+    const e = estado.envios.get(String(q.shipment_ids));
+    if (!e) return responder(res, 404, { message: 'shipment not found' });
+    if (e.substatus === 'invoice_pending') return responder(res, 400, { message: 'invoice pending', cause: [{ code: 'shipment.invoice.pending', message: 'Invoice pending for this shipment' }] });
+    res.writeHead(200, { 'content-type': 'application/pdf' });
+    return res.end(Buffer.from(`%PDF-1.4\n% etiqueta simulada do envio ${e.id}\n%%EOF\n`));
+  }
+  m = /^\/packs\/(\d+)\/fiscal_documents$/.exec(p);
+  if (m && req.method === 'POST') {
+    const partes = []; for await (const c of req) partes.push(c);
+    const bruto = Buffer.concat(partes).toString('utf8');
+    if (!/multipart\/form-data/.test(req.headers['content-type'] || '') || !/name="fiscal_document"/.test(bruto) || !/<infNFe/.test(bruto)) return responder(res, 400, { message: 'fiscal_document (XML) is required' });
+    const ped = estado.pedidos.get(m[1]) || [...estado.pedidos.values()].find((o) => String(o.pack_id) === m[1]);
+    if (!ped) return responder(res, 404, { message: 'pack not found' });
+    estado.notas.set(String(ped.id), bruto.slice(bruto.indexOf('<')));
+    const e = estado.envios.get(String(ped.shipping.id)); if (e && e.substatus === 'invoice_pending') e.substatus = 'ready_to_print';
+    return responder(res, 201, { id: `nf-${ped.id}`, status: 'accepted' });
+  }
   if (p === '/sites/MLB/domain_discovery/search') {
     const t = String(q.q || '').toLowerCase();
     const cat = /bon[eé]/.test(t) ? 'MLB1234' : /refri/.test(t) ? 'MLB5678' : 'MLB9999';

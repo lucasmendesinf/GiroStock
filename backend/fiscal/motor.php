@@ -355,7 +355,7 @@ function montarVenda55(Tools $tools, array $c, array $n): array
     $ide->finNFe = 1;
     $ide->indFinal = 1;                               // consumidor final
     $ide->indPres = 2;                                // operacao pela internet
-    $ide->indIntermed = 0;                            // site proprio (sem marketplace)
+    $ide->indIntermed = !empty($n['intermediador']) ? 1 : 0; // 0 = site proprio; 1 = venda em marketplace (intermediador)
     $ide->procEmi = 0;
     $ide->verProc = 'GiroStock 1.0';
     $mk->tagide($ide);
@@ -490,6 +490,14 @@ function montarVenda55(Tools $tools, array $c, array $n): array
         $dp->vPag = num($pg['valor']);
         if (in_array($pg['tPag'], ['03', '04', '17'], true)) $dp->tpIntegra = 2;
         $mk->tagdetPag($dp);
+    }
+
+    // Venda em marketplace (ex.: Mercado Livre): CNPJ do intermediador e o cadastro da loja nele
+    if (!empty($n['intermediador'])) {
+        $it = new stdClass();
+        $it->CNPJ = preg_replace('/\D/', '', $n['intermediador']['cnpj']);
+        $it->idCadIntTran = textoNota($n['intermediador']['id_cadastro'], 60);
+        $mk->tagIntermed($it);
     }
 
     $ad = new stdClass();

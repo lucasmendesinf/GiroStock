@@ -983,7 +983,15 @@ router.post('/loja-virtual/pedidos/:id/nfe', async (req, res) => {
   const b = req.body || {};
   // "simular" (rejeitar / sem_conexao) so com o simulador do motor ligado (testes)
   await fiscal.emitirNFeDoPedido(req.user, o.id, { simular: process.env.FISCAL_SIMULADOR === '1' && b.simular ? String(b.simular) : undefined });
+  if (o.origem === 'mercado_livre') await require('../services/mercadoLivreVendas').enviarNota(req.user.tenantId, o.id); // XML para o Mercado Livre
   res.json(await pedidosSite.detalhe(pool, req.user.tenantId, o.id));
+});
+// Etiqueta do Mercado Envios (venda do Mercado Livre): o PDF vem do Mercado Livre.
+router.get('/loja-virtual/pedidos/:id/etiqueta-ml', async (req, res) => {
+  if (req.user.modoTeste) throw new HttpError(409, 'no modo teste o Mercado Livre fica desligado');
+  const o = await pedidosSite.carregar(pool, req.user.tenantId, req.params.id);
+  const pdf = await require('../services/mercadoLivreVendas').etiqueta(req.user.tenantId, o.id);
+  res.set('Content-Disposition', `inline; filename="etiqueta-pedido-${o.numero}.pdf"`).type('application/pdf').send(pdf);
 });
 router.get('/loja-virtual/pedidos/:id/etiqueta', async (req, res) => {
   res.json({ url: await pedidosSite.linkEtiqueta(pool, req.user, await lojaDaEmpresa(pool, req.user.tenantId), req.params.id) });
@@ -993,6 +1001,7 @@ router.post('/loja-virtual/pedidos/:id/cancelar', async (req, res) => {
   if (motivo.length < 3) throw new HttpError(400, 'motivo do cancelamento é obrigatório (mínimo 3 caracteres)');
   const o = await pedidosSite.carregar(pool, req.user.tenantId, req.params.id);
   if (o.sale_id || ['finalizado', 'cancelado'].includes(o.status)) throw new HttpError(409, 'este pedido não pode mais ser cancelado');
+  if (o.origem === 'mercado_livre') throw new HttpError(409, 'venda do Mercado Livre: cancele no Mercado Livre (o GiroStock cancela o pedido sozinho em seguida)');
   // etiqueta comprada e nao postada: cancela no Melhor Envio (o valor volta para o saldo) antes do pedido
   if (!req.user.modoTeste) await pedidosSite.cancelarEtiqueta(pool, req.user, await lojaDaEmpresa(pool, req.user.tenantId), o.id, motivo);
   if (req.user.modoTeste) await pedidosSite.cancelarTeste(pool, req.user, o.id, motivo);

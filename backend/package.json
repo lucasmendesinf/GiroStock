@@ -60,6 +60,7 @@
     "test:e2e:pdv-offline": "node scripts/e2e-pdv-offline.mjs",
     "test:e2e:whatsapp": "node scripts/e2e-whatsapp.mjs",
     "test:e2e:mercado-livre": "node scripts/e2e-mercado-livre.mjs",
+    "test:e2e:status-loja": "node scripts/e2e-status-loja.mjs",
     "test:e2e:master-dominios": "node scripts/e2e-master-dominios.mjs",
     "test:e2e:teste-integracoes": "node scripts/e2e-teste-integracoes.mjs"
   },

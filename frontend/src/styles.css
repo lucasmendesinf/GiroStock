@@ -2228,3 +2228,29 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .ml-busca { min-width: 260px; padding: 9px 12px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--panel-alt); color: var(--ivory); font-size: 13px; }
 .ml-tabela a { color: var(--gold-light); }
 .canal-ml { display: inline-block; margin-left: 6px; font-size: 10px; font-weight: 800; padding: 1px 7px; border-radius: 999px; background: #ffe600; color: #2d3277; vertical-align: 1px; }
+
+/* ---------- Status da loja (Pedidos / Loja virtual) ---------- */
+.sl-card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; margin-bottom: 14px; }
+.sl-card.sl-alerta { border-color: var(--warn); }
+.sl-faixa { background: var(--warn-soft); color: var(--warn); font-weight: 700; font-size: 13px; border-radius: 9px; padding: 7px 10px; margin-bottom: 8px; }
+.sl-linha { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sl-titulo { font-size: 13px; color: var(--ivory); }
+.sl-canais { display: flex; gap: 8px; flex-wrap: wrap; flex: 1; min-width: 0; }
+.sl-canal { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ivory); background: var(--panel-alt); border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; }
+.sl-canal small { color: var(--muted); }
+.sl-ponto { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+.sl-canal.ok .sl-ponto { background: var(--ok); }
+.sl-canal.warn .sl-ponto { background: var(--warn); }
+.sl-canal.err .sl-ponto { background: var(--err); }
+.sl-canal.warn { border-color: var(--warn); }
+.sl-canal.err { border-color: var(--err); }
+.sl-erro { color: var(--err) !important; cursor: help; }
+.sl-acoes { display: flex; gap: 8px; flex-wrap: wrap; }
+.sl-acoes button { padding: 7px 14px; font-size: 12px; }
+.sl-programados { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.sl-programados .btn-link { margin-left: 8px; font-size: 12px; }
+.sl-escolha { display: flex; flex-direction: column; gap: 8px; }
+.sl-sugestoes { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
+.sl-sugestoes .btn-link { font-size: 12px; }
+.sl-compacto { margin-bottom: 0; }
+@media (max-width: 700px) { .sl-titulo { width: 100%; } .sl-canais { flex-direction: column; align-items: flex-start; } .sl-acoes { width: 100%; } .sl-acoes button { flex: 1; } }

@@ -189,7 +189,7 @@ export default function Cardapio() {
   const aberta = loja.recebendo_pedidos;
   const status = aberta
     ? <><b className="cd-aberto">Aberto</b>{horario.fecha_as ? ` · fecha às ${horario.fecha_as}` : ''}</>
-    : <><b className="cd-fechado">Fechado</b>{loja.motivo_fechada ? ` · ${loja.motivo_fechada.replace(/^a loja está fechada: /, '')}` : ''}</>;
+    : <><b className="cd-fechado">Fechado</b>{loja.motivo_fechada ? ` · ${loja.motivo_fechada.replace(/^a loja está (fechada|pausada no momento): /, '')}` : ''}</>;
   const tempo = loja.entrega.aceita && loja.entrega.tempo_estimado_min ? `${loja.entrega.tempo_estimado_min} min` : loja.retirada.aceita && loja.retirada.tempo_estimado_min ? `${loja.retirada.tempo_estimado_min} min` : null;
   const taxas = loja.entrega.aceita ? [...loja.entrega.bairros.map((b) => b.taxa), ...(loja.entrega.outros_bairros ? [loja.entrega.outros_bairros.taxa] : [])] : [];
   const menorTaxa = taxas.length ? Math.min(...taxas) : null;

@@ -49,6 +49,10 @@ const CAMINHOS = {
   entregaCotacao: (m) => `/shipping/v1.0/merchants/${encodeURIComponent(m)}/deliveryAvailabilities`,
   entregaCriar: (m) => `/shipping/v1.0/merchants/${encodeURIComponent(m)}/orders`,
   entrega: (id, acao) => `/shipping/v1.0/orders/${encodeURIComponent(id)}/${acao}`,
+  // Merchant API: situacao da loja no iFood e interrupcoes (pausas com inicio, fim e descricao)
+  statusLoja: (m) => `/merchant/v1.0/merchants/${encodeURIComponent(m)}/status`,
+  interrupcoes: (m) => `/merchant/v1.0/merchants/${encodeURIComponent(m)}/interruptions`,
+  interrupcao: (m, id) => `/merchant/v1.0/merchants/${encodeURIComponent(m)}/interruptions/${encodeURIComponent(id)}`,
 };
 
 function mensagemDe(corpo) {
@@ -207,7 +211,33 @@ async function rastrearEntrega(token, id) {
   return r.corpo || {};
 }
 
+// ---------- loja: situacao e interrupcoes ----------
+// Situacao por operacao (DELIVERY, TAKEOUT...): { operation, available, state: OK|WARNING|CLOSED|ERROR, message, validations }
+async function statusDaLoja(token, merchantId) {
+  const r = await chamar('GET', CAMINHOS.statusLoja(merchantId), { token });
+  return Array.isArray(r.corpo) ? r.corpo : r.corpo ? [r.corpo] : [];
+}
+async function interrupcoes(token, merchantId) {
+  const r = await chamar('GET', CAMINHOS.interrupcoes(merchantId), { token });
+  return Array.isArray(r.corpo) ? r.corpo : [];
+}
+// Pausa a loja no iFood de "inicio" ate "fim" (o iFood exige o fim). Devolve o id da interrupcao.
+async function criarInterrupcao(token, merchantId, { inicio, fim, descricao }) {
+  const r = await chamar('POST', CAMINHOS.interrupcoes(merchantId), {
+    token, json: { description: String(descricao || 'Pausa pelo GiroStock').slice(0, 100), start: new Date(inicio).toISOString(), end: new Date(fim).toISOString() },
+  });
+  return r.corpo && r.corpo.id ? String(r.corpo.id) : null;
+}
+async function removerInterrupcao(token, merchantId, id) {
+  try {
+    await chamar('DELETE', CAMINHOS.interrupcao(merchantId, id), { token });
+  } catch (err) {
+    if (!(err instanceof ErroPlataforma) || err.status !== 404) throw err; // ja tinha acabado
+  }
+}
+
 module.exports = {
+  statusDaLoja, interrupcoes, criarInterrupcao, removerInterrupcao,
   cotarEntrega, criarEntrega, motivosCancelarEntrega, cancelarEntrega, rastrearEntrega,
   alterarDisponibilidade, catalogos, categorias, criarCategoria, salvarItem, alterarPrecos,
   AMBIENTES, configurado, centralizado, tokenDoApp, gerarCodigoVinculo, tokenPorCodigo, renovarToken, lojas, eventos, confirmarRecebimento, pedido,

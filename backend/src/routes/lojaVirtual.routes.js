@@ -210,6 +210,8 @@ router.put('/loja-virtual', async (req, res) => {
     tenantId: t, usuarioId: req.user.id, acao: 'loja_virtual_config', recurso: 'lv_lojas', recursoId: atual.id,
     detalhes: { publicada: dados.publicada, pausada: dados.pausada, location_id: dados.location_id },
   });
+  // Trocou o estabelecimento: as pausas do Status da loja que valem para o site sao as do novo estabelecimento.
+  if (dados.location_id !== atual.location_id) await require('../services/statusLoja').atualizarSite(t, pool);
   res.json(await configTela(rows[0], baseUrl(req)));
 });
 

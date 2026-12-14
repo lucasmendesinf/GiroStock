@@ -703,6 +703,13 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 5px; border-radius: 5
 .pagamento-resumo .troco.destaque strong { font-size: 26px; }
 .pagamento-resumo .falta { color: var(--err); }
 .abertura-caixa .btn-primario { width: 100%; padding: 14px; }
+.fech-caixa { max-width: 520px; margin: 30px auto; }
+.fech-titulo { color: var(--ivory); font-size: 16px; margin: 22px 0 2px; }
+.fech-total { font-weight: 700; font-size: 15px !important; color: var(--gold-light); }
+.fech-dinheiro { margin-top: 14px; opacity: .85; }
+.fech-acoes { display: flex; flex-direction: column; gap: 10px; margin-top: 22px; }
+.fech-acoes button { width: 100%; padding: 12px; }
+.card button.fech-btn-ticket { padding: 6px 10px; font-size: 11px; white-space: nowrap; }
 @media (max-width: 1000px) {
   .pdv-carrinho { position: static; }
   .carrinho-lista { max-height: none; }

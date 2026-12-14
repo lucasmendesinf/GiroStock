@@ -175,6 +175,24 @@ const esperadoReal = 200 + 100 + 50 + 66.66 + (mov.s === 201 ? 30 : 0) - (san.s 
 const fecha = await api('POST', `/cash-sessions/${T5.sessao}/close`, { valor_informado: Number(esperadoReal.toFixed(2)) }, GER);
 check('fechamento: esperado = inicial 200 + dinheiro (100 + 50 + 66,66) + suprimento 30 - sangria 20 = ' + esperadoReal.toFixed(2), fecha.s === 200 && cent(fecha.j.valor_esperado_fechamento) === cent(esperadoReal) && cent(fecha.j.diferenca) === 0, [mov.s, san.s, fecha.j]);
 
+// Resumo do fechamento (conferencia com a maquininha e ticket impresso)
+const formasDb = (await db.query(
+  `SELECT vp.forma, SUM(vp.valor) AS t FROM sales s JOIN v_sale_pagamentos vp ON vp.sale_id = s.id
+   WHERE s.cash_session_id = $1 AND s.status = 'concluida' GROUP BY vp.forma`, [T5.sessao])).rows;
+const somaDb = (f) => cent((formasDb.find((r) => r.forma === f) || { t: 0 }).t);
+const qtdDb = (await db.query(`SELECT COUNT(*) FILTER (WHERE status = 'concluida')::int AS a, COUNT(*) FILTER (WHERE status = 'cancelada')::int AS c FROM sales WHERE cash_session_id = $1`, [T5.sessao])).rows[0];
+const rz = fecha.j && fecha.j.resumo;
+check('fechamento devolve o resumo por forma (debito, credito, pix, voucher, dinheiro) igual ao banco',
+  !!rz && cent(rz.cartao_debito) === somaDb('cartao_debito') && cent(rz.cartao_credito) === somaDb('cartao_credito')
+    && cent(rz.pix) === somaDb('pix') && cent(rz.voucher) === somaDb('voucher') && cent(rz.dinheiro) === somaDb('dinheiro'), [rz, formasDb]);
+check('resumo traz aprovadas/canceladas, total vendido, esperado/contado e quem fechou',
+  !!rz && rz.aprovadas === qtdDb.a && rz.canceladas === qtdDb.c && cent(rz.valor_esperado_fechamento) === cent(esperadoReal)
+    && cent(rz.total_vendido) === formasDb.reduce((a, r) => a + cent(r.t), 0) && !!rz.fechado_por && [58, 80].includes(rz.largura_mm), rz);
+const rz2 = await api('GET', `/cash-sessions/${T5.sessao}/resumo`, null, ADM);
+check('reimpressao: GET /cash-sessions/:id/resumo devolve o mesmo resumo', rz2.s === 200 && rz2.j.id === T5.sessao && cent(rz2.j.total_vendido) === cent(rz.total_vendido), rz2);
+const rz404 = await api('GET', '/cash-sessions/00000000-0000-0000-0000-000000000000/resumo', null, ADM);
+check('resumo de caixa inexistente responde 404', rz404.s === 404, rz404);
+
 // ---------------------------------------------------------------------------------------------------
 console.log('\n# 9. Historico e relatorios por forma');
 const hist = await api('GET', `/sales?forma_pagamento=pix`, null, ADM);

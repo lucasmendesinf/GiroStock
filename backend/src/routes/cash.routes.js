@@ -5,6 +5,7 @@ const { logAudit } = require('../utils/audit');
 const { getOwned } = require('../utils/tenant');
 const { assertLocationAccess } = require('../utils/access');
 const { HttpError } = require('../utils/http');
+const { configEfetiva } = require('../utils/cupom');
 
 const router = express.Router();
 
@@ -58,6 +59,64 @@ async function computeSaldoDisponivel(client, tenantId, sessionId) {
   const dinheiro = Number(vendasDinheiro.rows[0].total);
   return inicial + dinheiro + suprimentos - sangrias;
 }
+
+// Resumo de uma sessao de caixa para a conferencia do fechamento e o ticket impresso:
+// vendas aprovadas/canceladas, total por forma de pagamento (para bater com a maquininha) e a conta do dinheiro.
+async function resumoDoCaixa(db, tenantId, sessionId) {
+  const { rows } = await db.query(
+    `SELECT cs.id, cs.aberto_em, cs.fechado_em, cs.valor_inicial,
+            cs.valor_esperado_fechamento, cs.valor_informado_fechamento, cs.diferenca,
+            t.nome AS terminal_nome, l.id AS location_id, l.nome AS location_nome, l.cupom_config, te.nome AS empresa_nome,
+            u.nome AS aberto_por,
+            (SELECT uf.nome FROM audit_logs a JOIN users uf ON uf.id = a.usuario_id
+              WHERE a.tenant_id = cs.tenant_id AND a.recurso = 'cash_sessions' AND a.recurso_id = cs.id AND a.acao = 'fechar_caixa'
+              ORDER BY a.criado_em DESC LIMIT 1) AS fechado_por,
+            (SELECT COUNT(*) FROM sales s WHERE s.cash_session_id = cs.id AND s.status = 'concluida')::int AS aprovadas,
+            (SELECT COUNT(*) FROM sales s WHERE s.cash_session_id = cs.id AND s.status = 'cancelada')::int AS canceladas,
+            (SELECT COALESCE(SUM(s.total), 0) FROM sales s WHERE s.cash_session_id = cs.id AND s.status = 'concluida') AS total_vendido,
+            COALESCE(v.dinheiro, 0) AS dinheiro, COALESCE(v.dinheiro_garcom, 0) AS dinheiro_garcom,
+            COALESCE(v.debito, 0) AS cartao_debito, COALESCE(v.credito, 0) AS cartao_credito,
+            COALESCE(v.pix, 0) AS pix, COALESCE(v.voucher, 0) AS voucher, COALESCE(v.outras, 0) AS outras_formas,
+            COALESCE(m.sangrias, 0) AS sangrias, COALESCE(m.suprimentos, 0) AS suprimentos
+     FROM cash_sessions cs
+     JOIN cash_registers cr ON cr.id = cs.cash_register_id
+     JOIN terminals t ON t.id = cr.terminal_id
+     JOIN locations l ON l.id = t.location_id
+     JOIN tenants te ON te.id = cs.tenant_id
+     JOIN users u ON u.id = cs.usuario_abertura_id
+     LEFT JOIN LATERAL (
+       SELECT SUM(vp.valor) FILTER (WHERE vp.forma = 'dinheiro') AS dinheiro,
+              SUM(vp.valor) FILTER (WHERE vp.forma = 'dinheiro' AND NOT vp.entra_no_caixa) AS dinheiro_garcom,
+              SUM(vp.valor) FILTER (WHERE vp.forma = 'cartao_debito') AS debito,
+              SUM(vp.valor) FILTER (WHERE vp.forma = 'cartao_credito') AS credito,
+              SUM(vp.valor) FILTER (WHERE vp.forma = 'pix') AS pix,
+              SUM(vp.valor) FILTER (WHERE vp.forma = 'voucher') AS voucher,
+              SUM(vp.valor) FILTER (WHERE vp.forma NOT IN ('dinheiro', 'cartao_debito', 'cartao_credito', 'pix', 'voucher')) AS outras
+       FROM sales s JOIN v_sale_pagamentos vp ON vp.sale_id = s.id WHERE s.cash_session_id = cs.id AND s.status = 'concluida'
+     ) v ON true
+     LEFT JOIN LATERAL (
+       SELECT SUM(valor) FILTER (WHERE tipo = 'sangria') AS sangrias,
+              SUM(valor) FILTER (WHERE tipo = 'suprimento') AS suprimentos
+       FROM cash_movements WHERE cash_session_id = cs.id
+     ) m ON true
+     WHERE cs.id = $1 AND cs.tenant_id = $2`,
+    [sessionId, tenantId]
+  );
+  if (rows.length === 0) throw new HttpError(404, 'sessão de caixa não encontrada');
+  const r = rows[0];
+  const largura = configEfetiva(r.cupom_config).cliente.largura_mm;
+  delete r.cupom_config;
+  return { ...r, largura_mm: largura };
+}
+
+router.get('/cash-sessions/:id/resumo', async (req, res) => {
+  const areas = (req.user && req.user.areas) || {};
+  if (!areas.Vendas && !areas.Relatorios) return res.status(403).json({ erro: 'Seu usuário não tem acesso ao resumo do caixa' });
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(404).json({ erro: 'sessão de caixa não encontrada' });
+  const resumo = await resumoDoCaixa(pool, req.user.tenantId, req.params.id);
+  assertLocationAccess(req.user, resumo.location_id, 'ver este caixa');
+  res.json(resumo);
+});
 
 router.get('/cash-sessions/current', requireArea('Vendas'), async (req, res) => {
   const { terminal_id } = req.query;
@@ -230,9 +289,10 @@ router.post('/cash-sessions/:id/close', requireArea('Vendas'), requireArea('Fech
     });
 
     await client.query('COMMIT');
-    res.json(rows[0]);
+    const resumo = await resumoDoCaixa(pool, req.user.tenantId, req.params.id);
+    res.json({ ...rows[0], resumo });
   } catch (err) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     throw err;
   } finally {
     client.release();

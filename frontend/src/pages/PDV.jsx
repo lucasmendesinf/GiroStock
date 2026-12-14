@@ -16,6 +16,7 @@ import FaixaEvento from '../components/FaixaEvento.jsx';
 import VendasDoCaixa from '../components/VendasDoCaixa.jsx';
 import * as off from '../utils/pdvOffline';
 import Cupom, { imprimirCupom as abrirImpressao, modoAutomatico, configDaVenda } from '../components/Cupom.jsx';
+import { ResumoCaixa, TicketCaixa, imprimirFechamento } from '../components/FechamentoCaixa.jsx';
 import EscolherComplementos, { assinatura, precoComplementos, textoComplementos } from '../components/EscolherComplementos.jsx';
 
 const TROCOS_RAPIDOS = [10, 20, 50, 100, 200];
@@ -865,6 +866,7 @@ export default function PDV() {
   const [fecharAberto, setFecharAberto] = useState(false);
   const [valorContado, setValorContado] = useState('');
   const [fechamentoResultado, setFechamentoResultado] = useState(null);
+  const [ticketCaixa, setTicketCaixa] = useState(null);
 
   async function registrarMovimento(e) {
     e.preventDefault();
@@ -958,16 +960,22 @@ export default function PDV() {
   if (session === undefined) return (<>{dicaEsc}<p className="muted">Carregando...</p></>);
 
   if (fechamentoResultado) {
-    const dif = Number(fechamentoResultado.diferenca);
+    const resumo = fechamentoResultado.resumo || fechamentoResultado;
+    const iniciarNovo = async () => {
+      await imprimirFechamento(setTicketCaixa, resumo);
+      setTicketCaixa(null);
+      setFechamentoResultado(null);
+      loadSession(terminalId);
+    };
     return (
-      <div className="card abertura-caixa">
+      <div className="card abertura-caixa fech-caixa">
         <h2>Caixa fechado</h2>
-        <ul className="lista-simples">
-          <li><span>Valor esperado em dinheiro</span><strong>{brl(fechamentoResultado.valor_esperado_fechamento)}</strong></li>
-          <li><span>Valor contado</span><strong>{brl(fechamentoResultado.valor_informado_fechamento)}</strong></li>
-          <li><span>Diferença</span><strong style={{ color: dif === 0 ? 'var(--ok)' : 'var(--err)' }}>{dif > 0 ? '+' : ''}{brl(dif)} {dif === 0 ? '(conferido)' : dif > 0 ? '(sobra)' : '(falta)'}</strong></li>
-        </ul>
-        <button className="btn-primario" onClick={() => { setFechamentoResultado(null); loadSession(terminalId); }}>Voltar</button>
+        <ResumoCaixa resumo={resumo} />
+        <div className="fech-acoes">
+          <button type="button" onClick={() => imprimirFechamento(setTicketCaixa, resumo)}>🖨 Imprimir de novo</button>
+          <button type="button" className="btn-primario" autoFocus onClick={iniciarNovo}>Iniciar novo caixa (imprime o ticket)</button>
+        </div>
+        {ticketCaixa && <TicketCaixa resumo={ticketCaixa} />}
       </div>
     );
   }

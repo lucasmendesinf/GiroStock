@@ -10,6 +10,7 @@ import { baixarCsv, numeroCsv } from '../utils/csv';
 import { AbaComparativos, AbaEstoque, AbaIndicadores } from './relatorios/Avancados.jsx';
 import AbaEventos from './relatorios/AbaEventos.jsx';
 import CancelarVendaModal from '../components/CancelarVendaModal.jsx';
+import { TicketCaixa, imprimirFechamento } from '../components/FechamentoCaixa.jsx';
 import { temModulo } from '../utils/permissions';
 
 const LIMITE = 30;
@@ -304,6 +305,14 @@ function AbaVendas({ query, onAbrirVenda }) {
 function AbaCaixas({ query }) {
   const toast = useToast();
   const [sessoes, setSessoes] = useState([]);
+  const [ticket, setTicket] = useState(null);
+
+  async function imprimirTicket(id) {
+    try {
+      const resumo = await api.get(`/cash-sessions/${id}/resumo`);
+      await imprimirFechamento(setTicket, resumo);
+    } catch (err) { toast.erro(err); }
+  }
 
   function exportarCaixas() {
     baixarCsv(nomeCsv('fechamentos_de_caixa', query),
@@ -328,7 +337,7 @@ function AbaCaixas({ query }) {
             <tr>
               <th>Caixa</th><th>Abertura → fechamento</th><th className="num">Vendas</th>
               <th className="num">Dinheiro</th><th className="num">Pix</th><th className="num">Cartões</th><th className="num">Voucher / outras</th><th className="num">Taxas</th>
-              <th className="num">Sangria / Supr.</th><th className="num">Esperado</th><th className="num">Contado</th><th className="num">Diferença</th>
+              <th className="num">Sangria / Supr.</th><th className="num">Esperado</th><th className="num">Contado</th><th className="num">Diferença</th><th />
             </tr>
           </thead>
           <tbody>
@@ -348,6 +357,7 @@ function AbaCaixas({ query }) {
                   <td className="num">{s.fechado_em ? brl(s.valor_esperado_fechamento) : '—'}</td>
                   <td className="num">{s.fechado_em ? brl(s.valor_informado_fechamento) : '—'}</td>
                   <td className={`num ${dif ? 'texto-alerta' : ''}`}>{dif === null ? '—' : `${dif > 0 ? '+' : ''}${brl(dif)}`}</td>
+                  <td>{s.fechado_em && <button type="button" className="fech-btn-ticket" title="Imprimir o ticket do fechamento" onClick={() => imprimirTicket(s.id)}>🖨 Ticket</button>}</td>
                 </tr>
               );
             })}
@@ -355,6 +365,7 @@ function AbaCaixas({ query }) {
         </table>
       </div>
       {sessoes.length === 0 && <Vazio>Nenhum caixa aberto no período.</Vazio>}
+      {ticket && <TicketCaixa resumo={ticket} />}
       <p className="form-hint">Esperado = valor inicial + vendas em dinheiro no caixa + suprimentos − sangrias. O dinheiro recebido pelo garçom só entra pela prestação de contas (suprimento).</p>
     </div>
   );

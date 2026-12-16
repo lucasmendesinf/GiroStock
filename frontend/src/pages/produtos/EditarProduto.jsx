@@ -85,7 +85,7 @@ export default function EditarProduto({ productId, categories, suppliers, ingred
   const venda = parseNumero(form.preco_venda);
   const margem = venda > 0 && custo >= 0 ? ((venda - custo) / venda) * 100 : null;
   // conversao em insumo: so produto com estoque proprio, e so com o modulo Lanchonete (sem insumos nao ha para onde converter)
-  const mostraConversao = podePrecos && lanchonete && !usaReceita && !usaCombo;
+  const mostraConversao = podePrecos && !usaReceita && !usaCombo;
 
   function validar() {
     const ean = form.barcode.replace(/\D/g, '');

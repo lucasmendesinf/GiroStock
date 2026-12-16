@@ -61,7 +61,7 @@ export default function FormProduto({ categories, suppliers, ingredients, produc
   const custo = composto ? custoFicha : combo ? custoDoCombo(comboItens, products) : parseNumero(form.preco_custo);
   const venda = parseNumero(form.preco_venda);
   const margem = venda > 0 && custo >= 0 ? ((venda - custo) / venda) * 100 : null;
-  const mostraConversao = podePrecos && lanchonete && !composto && !combo;
+  const mostraConversao = podePrecos && !composto && !combo;
 
   function validar() {
     const ean = form.barcode.replace(/\D/g, '');

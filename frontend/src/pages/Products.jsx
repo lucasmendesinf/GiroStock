@@ -22,9 +22,10 @@ const ABAS = [
 export default function Products() {
   const toast = useToast();
   const { user } = useAuth();
-  // Sem o modulo Lanchonete nao ha insumos nem ficha tecnica: some a aba e nada de insumo e carregado.
+  // Sem o modulo Lanchonete nao ha ficha tecnica nem baixa automatica, mas os insumos continuam existindo (o produto
+  // vira insumo na transferencia): a aba aparece para todos.
   const lanchonete = temModulo(user, 'lanchonete');
-  const abas = ABAS.filter((a) => a.id !== 'insumos' || lanchonete);
+  const abas = ABAS;
   const [params, setParams] = useSearchParams();
   const aba = abas.some((a) => a.id === params.get('aba')) ? params.get('aba') : 'produtos';
   const [dados, setDados] = useState({ products: [], categories: [], locations: [], suppliers: [], ingredients: [], alertas: [] });
@@ -34,12 +35,12 @@ export default function Products() {
     try {
       const [products, categories, locations, suppliers, ingredients, alertas] = await Promise.all([
         api.get('/products'), api.get('/categories'), api.get('/locations'), api.get('/suppliers'),
-        lanchonete ? api.get('/ingredients') : Promise.resolve([]), api.get('/stock/alerts'),
+        api.get('/ingredients'), api.get('/stock/alerts'),
       ]);
       setDados({ products, categories, locations, suppliers, ingredients, alertas });
       setCarregado(true);
     } catch (err) { toast.erro(err); }
-  }, [toast, lanchonete]);
+  }, [toast]);
 
   useEffect(() => { reload(); }, [reload]);
 

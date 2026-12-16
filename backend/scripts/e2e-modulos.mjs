@@ -100,8 +100,7 @@ check('/auth/me traz os modulos (pdv sim, lanchonete/pedidos/clientes nao)', meP
 check('login tambem traz os modulos', P.usuario && P.usuario.modulos && P.usuario.modulos.pdv === true && P.usuario.modulos.lanchonete === false, P.usuario && P.usuario.modulos);
 check('areas: Vendas sim, Pedidos e Clientes nao (mesmo sendo Administrador)', meP.j.areas.Vendas === true && meP.j.areas.Pedidos === false && meP.j.areas.Clientes === false, meP.j.areas);
 const ingP = await api('GET', '/ingredients', null, P.tok);
-check('GET /ingredients -> 403 "não faz parte do plano"', ingP.s === 403 && ingP.j.modulo === 'lanchonete' && /plano/.test(ingP.j.erro), ingP);
-check('POST /ingredients -> 403', (await api('POST', '/ingredients', { nome: 'Pão', unidade: 'UN' }, P.tok)).s === 403);
+check('GET /ingredients -> 200 mesmo sem o modulo (produto pode virar insumo na transferencia)', ingP.s === 200 && Array.isArray(ingP.j), ingP);
 check('GET /consumption-feed -> 403', (await api('GET', '/consumption-feed', null, P.tok)).s === 403);
 check('GET /orders -> 403', (await api('GET', '/orders', null, P.tok)).s === 403);
 check('GET /customers -> 403', (await api('GET', '/customers', null, P.tok)).s === 403);
@@ -179,6 +178,27 @@ const meL = await api('GET', '/auth/me', null, L.tok);
 check('admin da lanchonete: lanchonete/pedidos sim, clientes nao', meL.j.modulos.lanchonete && meL.j.modulos.pedidos && !meL.j.modulos.clientes && meL.j.areas.Pedidos && !meL.j.areas.Clientes, meL.j.modulos);
 const ruim = await api('POST', '/master/empresas', { nome: 'E2E MOD Ruim ' + SUF, plano: 'so_pdv', recursos: { delivery_apps: true }, admin: { nome: 'X', email: email('ruim') } }, MAS);
 check('criar empresa com iFood/99Food sem Pedidos -> 400 (e nada e criado)', ruim.s === 400 && /Pedidos/.test(ruim.j.erro) && (await prod.query(`SELECT 1 FROM tenants WHERE nome = $1`, ['E2E MOD Ruim ' + SUF])).rows.length === 0, ruim);
+
+// ---------- 5b. Produto vira insumo na transferencia, mesmo sem o modulo Lanchonete ----------
+console.log('\n# 5b. Transferência como insumo em empresa SEM o módulo Lanchonete');
+const S = await empresaComAdmin('SemLanche', { plano: 'completo', recursos: { lanchonete: false } });
+check('cria empresa sem o módulo Lanchonete', S.c.s === 201, S.c);
+const lojaS1 = (await api('GET', '/locations', null, S.tok)).j[0].id;
+const lojaS2 = (await api('POST', '/locations', { nome: 'Cozinha SemLanche' }, S.tok)).j.id;
+const catS = (await api('POST', '/categories', { nome: 'Mercearia' }, S.tok)).j.id;
+const oleoS = await api('POST', '/products', { nome: 'Óleo 1L SemLanche', categoria_id: catS, barcode: '78910004' + String(Date.now()).slice(-5), unidade: 'L', preco_custo: 8, preco_venda: 12, location_id: lojaS1, estoque_inicial: 10 }, S.tok);
+check('cria o produto com estoque', oleoS.s === 201, oleoS);
+const cvS = await api('PUT', `/products/${oleoS.j.id}`, { conversao: { criar_insumo: { nome: 'Óleo (ml) SemLanche', unidade: 'ML' }, fator: 1000, modo: 'perguntar', lojas: [lojaS2] } }, S.tok);
+check('configura a conversão sem o módulo (antes: 403)', cvS.s === 200, cvS);
+const pvS = await api('GET', `/stock-movements/conversao?product_id=${oleoS.j.id}&location_destino_id=${lojaS2}&quantidade=2`, null, S.tok);
+check('a prévia vale sem o módulo: 2 L viram 2.000 ML', pvS.s === 200 && pvS.j.aplica === true && pvS.j.quantidade_insumo === 2000, pvS);
+const trS = await api('POST', '/stock-movements', { product_id: oleoS.j.id, tipo: 'transferencia', quantidade: 2, location_origem_id: lojaS1, location_destino_id: lojaS2, motivo: 'para a cozinha', converter_em_insumo: true }, S.tok);
+check('transfere como insumo sem o módulo', trS.s === 201 && trS.j.convertido_em_insumo && trS.j.convertido_em_insumo.quantidade === 2000, trS);
+const ingIdS = (await api('GET', `/products/${oleoS.j.id}`, null, S.tok)).j.conversao.ingredient_id;
+const insS = (await api('GET', '/ingredients', null, S.tok)).j.find((i) => i.id === ingIdS) || {};
+check('o insumo aparece com saldo 2.000 ML na loja de destino', ((insS.saldos_por_local || []).find((s) => s.location_id === lojaS2) || {}).saldo !== undefined && Number(insS.saldos_por_local.find((s) => s.location_id === lojaS2).saldo) === 2000, insS);
+check('ficha técnica continua exigindo o módulo (403)', (await api('POST', '/products', { nome: 'Lanche SemLanche', categoria_id: catS, barcode: '78910005' + String(Date.now()).slice(-5), unidade: 'UN', preco_custo: 1, preco_venda: 9, ficha_tecnica: [{ ingredient_id: insS.id, quantidade_por_unidade: 100 }] }, S.tok)).s === 403);
+check('consumo por receitas continua exigindo o módulo (403)', (await api('GET', '/consumption-feed', null, S.tok)).s === 403);
 
 // ---------- 6. Quem ja usa nao muda ----------
 console.log('\n# 6. Empresa existente (plano Completo) continua igual');

@@ -1,6 +1,8 @@
 // Produto que vira insumo na transferencia: o oleo de 1 L vendido inteiro na distribuidora vira 1.000 ML de insumo
 // ao ser transferido para a lanchonete (onde e usado por medida nas receitas).
 // 1 <unidade do produto> = <fator> <unidade do insumo>. So a TRANSFERENCIA converte (nao ha "desconverter": correcao por balanco).
+// Vale para qualquer empresa, com ou sem o modulo Lanchonete: sem o modulo o insumo guarda o estoque convertido, mas ficha
+// tecnica e baixa automatica (receitas) continuam exigindo o modulo.
 const { HttpError } = require('../utils/http');
 const { isUuid } = require('../utils/tenant');
 const { logAudit } = require('../utils/audit');
@@ -44,9 +46,6 @@ async function gravarConversao(client, user, productId, c) {
     return { antes, depois: null };
   }
   if (typeof c !== 'object') throw new HttpError(400, 'conversão inválida');
-  if (user.modulos && user.modulos.lanchonete === false) {
-    throw new HttpError(403, 'O módulo Lanchonete e cozinha não faz parte do plano da sua empresa: sem insumos, o produto não pode virar insumo');
-  }
   const prod = (await client.query(`SELECT id, nome, unidade, preco_custo FROM products WHERE id = $1 AND tenant_id = $2`, [productId, tenantId])).rows[0];
   if (!prod) throw new HttpError(404, 'produto não encontrado');
   if ((await client.query(`SELECT 1 FROM product_ingredients WHERE product_id = $1 AND tenant_id = $2 LIMIT 1`, [productId, tenantId])).rows.length) {
@@ -112,8 +111,7 @@ async function gravarConversao(client, user, productId, c) {
 // Na transferencia: devolve a conversao a aplicar ({ ...conversao, ingredient_id... }) ou null (transferencia comum).
 // converter: o valor de converter_em_insumo do corpo (true | false | undefined).
 async function conversaoDaTransferencia(db, user, productId, destinoId, converter) {
-  const semModulo = user.modulos && user.modulos.lanchonete === false;
-  const { rows } = semModulo ? { rows: [] } : await db.query(
+  const { rows } = await db.query(
     `SELECT c.ingredient_id, c.fator, c.modo, i.nome AS ingredient_nome, i.unidade AS ingredient_unidade
        FROM produto_conversoes c
        JOIN produto_conversao_lojas l ON l.product_id = c.product_id AND l.location_id = $3
@@ -165,8 +163,6 @@ async function aplicarConversao(client, user, { conv, productId, productNome, qt
 
 // Previa para a tela de transferencia (nao grava): o que acontece ao converter.
 async function previaDaConversao(db, user, productId, destinoId, quantidade) {
-  const semModulo = user.modulos && user.modulos.lanchonete === false;
-  if (semModulo) return { aplica: false };
   const { rows } = await db.query(
     `SELECT c.ingredient_id, c.fator, c.modo, i.nome AS ingredient_nome, i.unidade AS ingredient_unidade, i.custo_unitario, p.preco_custo
        FROM produto_conversoes c

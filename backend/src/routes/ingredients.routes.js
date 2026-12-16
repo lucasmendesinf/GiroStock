@@ -8,8 +8,9 @@ const { HttpError } = require('../utils/http');
 const { ensureIngredientBalance, recalcularCustoProdutos } = require('../services/insumos');
 
 const router = express.Router();
-// Insumos e consumo so existem para quem contratou o modulo Lanchonete (ficha tecnica).
-router.use(['/ingredients', '/consumption-feed'], requireModulo('lanchonete'));
+// O estoque de insumos (cadastro, entrada, transferencia, balanco) vale para qualquer empresa: o produto pode virar insumo
+// na transferencia. O consumo por ficha tecnica (baixa automatica) so existe para quem contratou o modulo Lanchonete.
+router.use('/consumption-feed', requireModulo('lanchonete'));
 
 // Insumos tem saldo por local (ingredient_balances), como os produtos.
 // O custo por unidade continua unico por insumo (media ponderada de todas as entradas).

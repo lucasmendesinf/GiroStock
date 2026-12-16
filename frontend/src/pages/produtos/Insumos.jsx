@@ -15,7 +15,7 @@ const ACOES = [
   { id: 'minimo', label: 'Mínimo' },
 ];
 
-export default function Insumos({ ingredients, locations, reload }) {
+export default function Insumos({ ingredients, locations, reload, lanchonete = true }) {
   const toast = useToast();
   const { user } = useAuth();
   const podeEditar = podeAcessar(user, 'EditarInsumos'); // editar, ativar/desativar e excluir; movimentar continua em Estoque
@@ -48,14 +48,15 @@ export default function Insumos({ ingredients, locations, reload }) {
   const [consumo, setConsumo] = useState([]);
 
   useEffect(() => {
+    if (!lanchonete) return; // consumo por ficha tecnica e do modulo Lanchonete
     api.get('/consumption-feed').then(setConsumo).catch((err) => toast.erro(err));
-  }, [toast, ingredients]);
+  }, [toast, ingredients, lanchonete]);
 
   return (
     <div>
       <div>
         <div className="toolbar">
-          <span className="muted">Matéria-prima usada nas fichas técnicas (lanches, porções, combos). Cada loja tem o próprio saldo.</span>
+          <span className="muted">{lanchonete ? 'Matéria-prima usada nas fichas técnicas (lanches, porções, combos). Cada loja tem o próprio saldo.' : 'Estoque dos produtos transferidos como insumo (ex.: óleo em litro que vira ML). Cada loja tem o próprio saldo. Ficha técnica e baixa automática fazem parte do módulo Lanchonete e cozinha.'}</span>
           <span className="toolbar-espaco" />
           {qtdInativos > 0 && <label className="check"><input type="checkbox" checked={verInativos} onChange={(e) => setVerInativos(e.target.checked)} /> Mostrar desativados ({qtdInativos})</label>}
           <button type="button" className="btn-primario" onClick={() => setNovo(true)}>+ Novo insumo</button>
@@ -90,7 +91,7 @@ export default function Insumos({ ingredients, locations, reload }) {
         </div>
       </div>
 
-      <div>
+      {lanchonete && <div>
         <div className="card">
           <h3>Consumo recente por vendas</h3>
           {consumo.length === 0 && <Vazio>Nenhum consumo registrado ainda.</Vazio>}
@@ -104,7 +105,7 @@ export default function Insumos({ ingredients, locations, reload }) {
             ))}
           </ul>
         </div>
-      </div>
+      </div>}
 
       {novo && <NovoInsumo locaisAtivos={locaisAtivos} user={user} reload={reload} onClose={() => setNovo(false)} />}
       {editando && <EditarInsumo insumo={editando} reload={reload} onClose={() => setEditando(null)} />}

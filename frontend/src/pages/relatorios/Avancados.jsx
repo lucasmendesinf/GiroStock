@@ -21,7 +21,8 @@ const variacao = (v, pp = false, ruim = false) => {
   const cor = v === 0 ? 'var(--muted)' : melhor ? 'var(--ok)' : 'var(--err)';
   return <span style={{ color: cor, fontWeight: 700 }}>{v > 0 ? '▲' : v < 0 ? '▼' : '='} {Math.abs(v).toLocaleString('pt-BR')}{pp ? ' p.p.' : '%'}</span>;
 };
-const nomeArq = (base, query) => `${base}_${query.get('data_inicio') || 'inicio'}_a_${query.get('data_fim') || 'hoje'}.csv`;
+const sufixoHora = (query) => (query.get('hora_inicio') || query.get('hora_fim') ? `_${(query.get('hora_inicio') || '00:00').replace(':', 'h')}-${(query.get('hora_fim') || '24:00').replace(':', 'h')}${query.get('modo_hora') === 'continuo' ? '_continuo' : ''}` : '');
+const nomeArq = (base, query) => `${base}_${query.get('data_inicio') || 'inicio'}_a_${query.get('data_fim') || 'hoje'}${sufixoHora(query)}.csv`;
 
 // Cores das partes (paleta categorica validada para daltonismo nos dois temas: --serie-1..6 em styles.css). A cor segue a
 // forma de pagamento (Pix e sempre a mesma cor); nas categorias, a ordem de tamanho. Mais de 6 partes: o resto vira "Outros".
@@ -247,7 +248,7 @@ export function AbaEstoque({ query }) {
   useEffect(() => {
     setD(null);
     const q = new URLSearchParams();
-    for (const k of ['location_id', 'data_inicio', 'data_fim']) if (query.get(k)) q.set(k, query.get(k));
+    for (const k of ['location_id', 'data_inicio', 'data_fim', 'hora_inicio', 'hora_fim', 'modo_hora']) if (query.get(k)) q.set(k, query.get(k));
     api.get(`/reports/estoque?${q}`).then(setD).catch((err) => toast.erro(err));
   }, [query, toast]);
   if (!d) return <p className="muted">Calculando…</p>;

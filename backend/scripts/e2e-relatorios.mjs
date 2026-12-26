@@ -113,6 +113,37 @@ check('curva ABC: 1o produto e classe A e o acumulado chega a 100%', est2.abc.le
 check('curva ABC: resumo por classe soma o faturamento dos itens', igual(est2.resumo_abc.reduce((s, c) => s + c.faturamento, 0), est2.abc.reduce((s, x) => s + x.faturamento, 0)));
 check('estoque: filtro por loja', (await api('GET', `/reports/estoque?location_id=${L.Lanchonete}&${P}`, null, A)).j.posicao.every((x) => x.nome === 'Lanchonete'));
 
+console.log('\n# 4. Filtro por horario (faixa em cada dia e continuo)');
+// 5 vendas em dias passados, em horarios conhecidos (Sao Paulo = UTC-3)
+const HORAS = ['2025-03-10T13:00:00Z', '2025-03-10T22:00:00Z', '2025-03-11T04:00:00Z', '2025-03-11T23:00:00Z', '2025-03-12T15:00:00Z']; // 10/03 10h, 10/03 19h, 11/03 01h, 11/03 20h, 12/03 12h
+const idsH = [];
+for (const quando of HORAS) {
+  const v = await api('POST', '/sales', { terminal_id: T['PDV 01'], itens: [{ product_id: REFRI.id, quantidade: 1 }], forma_pagamento: 'pix' }, A);
+  await db.query(`UPDATE sales SET criado_em = $2 WHERE id = $1`, [v.j.id, quando]);
+  idsH.push(v.j.id);
+}
+const nV = async (q) => { const r = await api('GET', `/reports/sales-summary?data_inicio=2025-03-10&data_fim=2025-03-11&${q}`, null, A); return r.s === 200 ? r.j.numero_vendas : r.s; };
+check('dia inteiro (10 e 11/03): 4 vendas', (await nV('')) === 4);
+check('faixa 18:00-22:00 em cada dia: 2 vendas (10/03 19h e 11/03 20h)', (await nV('hora_inicio=18:00&hora_fim=22:00')) === 2);
+check('faixa 18:00-02:00 (passa da meia-noite): 3 vendas (19h, 01h da madrugada, 20h)', (await nV('hora_inicio=18:00&hora_fim=02:00')) === 3);
+check('faixa so com hora inicial 12:00: 2 vendas', (await nV('hora_inicio=12:00')) === 2);
+check('continuo de 10/03 19:00 ate 11/03 20:00: 2 vendas (o fim e exclusivo)', (await nV('hora_inicio=19:00&hora_fim=20:00&modo_hora=continuo')) === 2);
+check('continuo de 10/03 18:00 ate 11/03 21:00: 3 vendas', (await nV('hora_inicio=18:00&hora_fim=21:00&modo_hora=continuo')) === 3);
+const mesmoDia = await api('GET', '/reports/sales-summary?data_inicio=2025-03-10&data_fim=2025-03-10&hora_inicio=18:00&hora_fim=02:00&modo_hora=continuo', null, A);
+check('continuo no mesmo dia 18:00 ate 02:00: termina no dia seguinte (2 vendas)', mesmoDia.j.numero_vendas === 2, mesmoDia.j);
+check('hora invalida -> 400', (await nV('hora_inicio=25:00')) === 400);
+check('faixa com inicio igual ao fim -> 400', (await nV('hora_inicio=18:00&hora_fim=18:00')) === 400);
+const lista = await api('GET', '/reports/sales-history?data_inicio=2025-03-10&data_fim=2025-03-11&hora_inicio=18:00&hora_fim=22:00&limit=50', null, A);
+const idsLista = (Array.isArray(lista.j) ? lista.j : (lista.j.vendas || lista.j.itens || [])).map((v) => v.id);
+check('lista de vendas respeita a faixa', lista.s === 200 && idsLista.length === 2 && idsLista.includes(idsH[1]) && idsLista.includes(idsH[3]), [lista.s, idsLista.length]);
+const compH = await api('GET', '/reports/comparativo?por=hora&data_inicio=2025-03-10&data_fim=2025-03-11&hora_inicio=18:00&hora_fim=22:00', null, A);
+check('comparativo por hora so mostra 19h e 20h', compH.s === 200 && compH.j.linhas.filter((l) => l.vendas > 0).map((l) => l.nome).sort().join() === '19h,20h', compH.j.linhas);
+const indH = await api('GET', '/reports/indicadores?data_inicio=2025-03-10&data_fim=2025-03-11&hora_inicio=18:00&hora_fim=22:00', null, A);
+check('indicadores com faixa: 2 vendas no periodo', indH.s === 200 && indH.j.atual.vendas === 2, indH.j.atual);
+const estH = await api('GET', '/reports/estoque?data_inicio=2025-03-10&data_fim=2025-03-11&hora_inicio=18:00&hora_fim=22:00', null, A);
+check('estoque (curva ABC) com faixa: refrigerante com 2 unidades', estH.s === 200 && estH.j.abc.some((x) => x.id === REFRI.id && Number(x.quantidade) === 2), estH.j.abc);
+check('fechamentos de caixa aceitam o horario', (await api('GET', '/reports/cash-sessions?data_inicio=2025-03-10&data_fim=2025-03-11&hora_inicio=18:00&hora_fim=22:00', null, A)).s === 200);
+
 await db.end();
 console.log(`\n${pass} ok, ${fail} falha(s)`);
 process.exit(fail ? 1 : 0);

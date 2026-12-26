@@ -538,10 +538,13 @@ router.get('/reports/estoque', requireArea('Relatorios'), async (req, res) => {
      WHERE sb.tenant_id = $1 AND p.ativo AND l.ativo AND sb.estoque_minimo > 0 AND sb.saldo < sb.estoque_minimo ${filtroLoc}
      ORDER BY (sb.saldo / NULLIF(sb.estoque_minimo, 0)), p.nome LIMIT 5000`, pLoc
   )).rows;
+  // Periodo (com o horario, se pedido) das vendas que contam para parados e curva ABC: parametros a partir de $3.
+  const pVend = [t, locais];
+  const periodoVendido = filtroPeriodo('s.criado_em', { ...req.query, data_inicio: de, data_fim: ate }, pVend);
   const vendidosSql = `SELECT si.product_id, s.location_id, SUM(si.quantidade) AS qtd, SUM(si.subtotal) AS fat
      FROM sale_items si JOIN sales s ON s.id = si.sale_id
      WHERE s.tenant_id = $1 AND s.status = 'concluida' AND ($2::uuid[] IS NULL OR s.location_id = ANY($2::uuid[]))
-       AND s.criado_em >= ($3::date::timestamp AT TIME ZONE '${FUSO}') AND s.criado_em < (($4::date + 1)::timestamp AT TIME ZONE '${FUSO}')
+       ${periodoVendido}
      GROUP BY 1, 2`;
   const parados = (await pool.query(
     `WITH v AS (${vendidosSql})
@@ -550,13 +553,13 @@ router.get('/reports/estoque', requireArea('Relatorios'), async (req, res) => {
      FROM stock_balances sb JOIN products p ON p.id = sb.product_id JOIN locations l ON l.id = sb.location_id
      LEFT JOIN v ON v.product_id = sb.product_id AND v.location_id = sb.location_id
      WHERE sb.tenant_id = $1 AND p.ativo AND l.ativo AND sb.saldo > 0 AND v.product_id IS NULL ${filtroLoc}
-     ORDER BY (sb.saldo * p.preco_custo) DESC, p.nome LIMIT 200`, [t, locais, de, ate]
+     ORDER BY (sb.saldo * p.preco_custo) DESC, p.nome LIMIT 200`, pVend
   )).rows.map((r) => ({ ...r, valor_parado: n2(r.valor_parado) }));
   // Curva ABC pelo faturamento do periodo: A = ate 80% do faturamento acumulado, B = ate 95%, C = o resto.
   const vend = (await pool.query(
     `WITH v AS (${vendidosSql})
      SELECT p.id, p.nome, p.codigo_interno, p.unidade, SUM(v.qtd) AS quantidade, SUM(v.fat) AS faturamento
-     FROM v JOIN products p ON p.id = v.product_id GROUP BY p.id, p.nome, p.codigo_interno, p.unidade ORDER BY SUM(v.fat) DESC`, [t, locais, de, ate]
+     FROM v JOIN products p ON p.id = v.product_id GROUP BY p.id, p.nome, p.codigo_interno, p.unidade ORDER BY SUM(v.fat) DESC`, pVend
   )).rows;
   const totalFat = vend.reduce((s, r) => s + Number(r.faturamento), 0);
   let acum = 0;

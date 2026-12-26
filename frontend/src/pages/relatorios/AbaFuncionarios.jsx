@@ -43,7 +43,7 @@ export default function AbaFuncionarios({ query }) {
 
   const carregar = useCallback(() => {
     const p = new URLSearchParams();
-    for (const k of ['location_id', 'data_inicio', 'data_fim']) if (query.get(k)) p.set(k, query.get(k));
+    for (const k of ['location_id', 'data_inicio', 'data_fim', 'hora_inicio', 'hora_fim', 'modo_hora']) if (query.get(k)) p.set(k, query.get(k));
     api.get(`/reports/funcionarios?${p}`).then(setDados).catch((err) => toast.erro(err));
   }, [query, toast]);
   useEffect(() => { carregar(); }, [carregar]);

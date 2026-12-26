@@ -17,7 +17,7 @@ export default function AbaEventos({ query }) {
   useEffect(() => {
     setD(null);
     const q = new URLSearchParams();
-    for (const k of ['location_id', 'data_inicio', 'data_fim']) if (query.get(k)) q.set(k, query.get(k));
+    for (const k of ['location_id', 'data_inicio', 'data_fim', 'hora_inicio', 'hora_fim', 'modo_hora']) if (query.get(k)) q.set(k, query.get(k));
     api.get(`/reports/eventos?${q}`).then(setD).catch((err) => toast.erro(err));
   }, [query, toast]);
   if (!d) return <p className="muted">Calculando…</p>;

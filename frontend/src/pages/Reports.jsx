@@ -30,6 +30,22 @@ function periodo(tipo) {
     default: return null;
   }
 }
+const diaBR = (iso) => (iso ? iso.split('-').reverse().slice(0, 2).join('/') : '');
+// Explica o filtro de horario em uma frase (o que entra na conta).
+function textoHorario(datas, h) {
+  const hi = h.hora_inicio || '00:00';
+  const hf = h.hora_fim || '24:00';
+  const ini = diaBR(datas.data_inicio);
+  const fim = diaBR(datas.data_fim);
+  const umDia = !datas.data_fim || datas.data_inicio === datas.data_fim;
+  const vira = h.hora_inicio && h.hora_fim && h.hora_fim <= h.hora_inicio;
+  if (h.modo_hora === 'continuo') {
+    if (umDia) return `De ${ini} às ${hi} até ${vira ? 'o dia seguinte às ' : ''}${hf}.`;
+    return `Tudo de ${ini} às ${hi} até ${fim} às ${hf}, sem parar.`;
+  }
+  if (umDia) return `Só o que aconteceu entre ${hi} e ${hf}${vira ? ' (passando da meia-noite)' : ''} de ${ini}.`;
+  return `Em cada dia de ${ini} a ${fim}, só o que aconteceu entre ${hi} e ${hf}${vira ? ' (a madrugada conta como a noite anterior)' : ''}.`;
+}
 const ABAS = [['vendas', 'Vendas'], ['comparativos', 'Comparativos'], ['indicadores', 'Indicadores'], ['estoque', 'Estoque'], ['eventos', 'Eventos'], ['caixas', 'Fechamentos de caixa'], ['funcionarios', 'Fechamento por funcionário']];
 const PERIODOS = [['hoje', 'Hoje'], ['ontem', 'Ontem'], ['7dias', '7 dias'], ['mes', 'Este mês'], ['mes_passado', 'Mês passado'], ['personalizado', 'Período...']];
 
@@ -37,7 +53,10 @@ const PERIODOS = [['hoje', 'Hoje'], ['ontem', 'Ontem'], ['7dias', '7 dias'], ['m
 function nomeCsv(base, query) {
   const ini = query.get('data_inicio');
   const fim = query.get('data_fim');
-  return `${base}${ini || fim ? `_${ini || 'inicio'}_a_${fim || 'hoje'}` : ''}.csv`;
+  const hi = query.get('hora_inicio');
+  const hf = query.get('hora_fim');
+  const hora = hi || hf ? `_${(hi || '00:00').replace(':', 'h')}-${(hf || '24:00').replace(':', 'h')}${query.get('modo_hora') === 'continuo' ? '_continuo' : ''}` : '';
+  return `${base}${ini || fim ? `_${ini || 'inicio'}_a_${fim || 'hoje'}` : ''}${hora}.csv`;
 }
 
 export default function Reports() {
@@ -51,6 +70,8 @@ export default function Reports() {
   const [users, setUsers] = useState([]);
   const [tipoPeriodo, setTipoPeriodo] = useState('hoje');
   const [datas, setDatas] = useState(periodo('hoje'));
+  // Horario: dia inteiro (padrao) ou de uma hora a outra, em cada dia ("faixa") ou corrido do inicio ao fim ("continuo")
+  const [horario, setHorario] = useState({ ativo: false, hora_inicio: '', hora_fim: '', modo_hora: 'faixa' });
   const [filtros, setFiltros] = useState({ location_id: '', operador_id: '', forma_pagamento: '', status: '' });
   const [vendaId, setVendaId] = useState(null);
   const [cupom, setCupom] = useState(null);
@@ -68,8 +89,13 @@ export default function Reports() {
   const query = useMemo(() => {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries({ ...filtros, ...datas })) if (v) params.set(k, v);
+    if (horario.ativo && (horario.hora_inicio || horario.hora_fim)) {
+      if (horario.hora_inicio) params.set('hora_inicio', horario.hora_inicio);
+      if (horario.hora_fim) params.set('hora_fim', horario.hora_fim);
+      params.set('modo_hora', horario.modo_hora);
+    }
     return params;
-  }, [filtros, datas]);
+  }, [filtros, datas, horario]);
   // Situacao (concluida/cancelada) so vale para a lista de vendas: os outros relatorios ja separam as canceladas.
   const querySemSituacao = useMemo(() => {
     const p = new URLSearchParams(query);
@@ -132,6 +158,27 @@ export default function Reports() {
                 <option value="cancelada">Canceladas</option>
               </select>
             </Field>
+          )}
+        </div>
+        <div className="filtros rel-horario" style={{ marginTop: '12px' }}>
+          <Field label="Horário" style={{ flex: '0 0 auto' }}>
+            <div className="segmentado">
+              <button type="button" className={!horario.ativo ? 'ativo' : ''} onClick={() => setHorario({ ...horario, ativo: false })}>Dia inteiro</button>
+              <button type="button" className={horario.ativo ? 'ativo' : ''} onClick={() => setHorario({ ...horario, ativo: true, hora_inicio: horario.hora_inicio || '18:00', hora_fim: horario.hora_fim || '22:00' })}>Com horário</button>
+            </div>
+          </Field>
+          {horario.ativo && (
+            <>
+              <Field label="Das" style={{ flex: '0 0 120px' }}><input type="time" value={horario.hora_inicio} onChange={(e) => setHorario({ ...horario, hora_inicio: e.target.value })} /></Field>
+              <Field label="Às" style={{ flex: '0 0 120px' }}><input type="time" value={horario.hora_fim} onChange={(e) => setHorario({ ...horario, hora_fim: e.target.value })} /></Field>
+              <Field label="Como contar" style={{ flex: '0 0 auto' }}>
+                <div className="segmentado">
+                  <button type="button" className={horario.modo_hora === 'faixa' ? 'ativo' : ''} onClick={() => setHorario({ ...horario, modo_hora: 'faixa' })}>Em cada dia</button>
+                  <button type="button" className={horario.modo_hora === 'continuo' ? 'ativo' : ''} onClick={() => setHorario({ ...horario, modo_hora: 'continuo' })}>Contínuo</button>
+                </div>
+              </Field>
+              <p className="form-hint rel-horario-dica">{textoHorario(datas, horario)}</p>
+            </>
           )}
         </div>
       </div>
@@ -328,7 +375,7 @@ function AbaCaixas({ query }) {
   }
   useEffect(() => {
     const p = new URLSearchParams();
-    for (const k of ['location_id', 'data_inicio', 'data_fim']) if (query.get(k)) p.set(k, query.get(k));
+    for (const k of ['location_id', 'data_inicio', 'data_fim', 'hora_inicio', 'hora_fim', 'modo_hora']) if (query.get(k)) p.set(k, query.get(k));
     api.get(`/reports/cash-sessions?${p}`).then(setSessoes).catch((err) => toast.erro(err));
   }, [query, toast]);
 

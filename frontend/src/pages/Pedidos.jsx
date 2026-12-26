@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import StatusLoja from '../components/StatusLoja.jsx';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useToast } from '../context/UiContext.jsx';
@@ -231,6 +232,8 @@ export default function Pedidos() {
         <button type="button" className="btn-link" onClick={() => setEntregadoresAberto(true)}>Entregadores</button>
         <button type="button" className="btn-primario" onClick={() => setNovoAberto(true)}>+ Novo pedido</button>
       </div>
+
+      <StatusLoja locationId={lojaId} />
 
       <div className="ped-kpis">
         <div className={`ped-kpi hero ${conta('novo') ? 'pulse' : ''}`}><small>Novos</small><b>{conta('novo')}</b></div>

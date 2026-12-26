@@ -25,6 +25,8 @@ const disputas = new Map(); // disputeId -> orderId
 const catalogo = new Map(); // merchantId -> Map(externalCode -> { status, em })
 const categoriasSim = new Map(); // merchantId -> [{ id, name, status, template }]
 const itensSim = new Map(); // merchantId -> Map(externalCode -> { itemId, productId, nome, preco, status, categoryId, imagem })
+const interrupcoesSim = new Map(); // merchantId -> [{ id, description, start, end }]
+const bloqueioSim = new Map(); // merchantId -> motivo (loja indisponivel pelo proprio iFood)
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 let display = 1000;
 
@@ -184,6 +186,9 @@ async function atender(metodo, endereco, headers = {}, corpo = {}) {
       return responder(200, { ok: true, status: e.status });
     }
     if (c === '/_sim/eventos') return responder(200, eventos);
+    // controle de teste: o proprio iFood deixa a loja indisponivel (ex.: "Loja suspensa por atraso"); sem motivo = libera
+    if (c === '/_sim/loja/bloqueio' && metodo === 'POST') { if (b.motivo) bloqueioSim.set(b.merchantId, String(b.motivo)); else bloqueioSim.delete(b.merchantId); return responder(200, { ok: true }); }
+    if (c === '/_sim/interrupcoes') return responder(200, Object.fromEntries(interrupcoesSim));
     // controles de teste: falhar buscas de pedido, apagar as categorias do cardapio (como apagar no portal)
     if (c === '/_sim/falhar-buscas' && metodo === 'POST') { falharBuscas = Number(b.vezes) || 1; return responder(200, { falharBuscas }); }
     if (c === '/_sim/cardapio/apagar-categorias' && metodo === 'POST') {
@@ -243,6 +248,38 @@ async function atender(metodo, endereco, headers = {}, corpo = {}) {
     if (c === '/merchant/v1.0/merchants') {
       const so = tokenLoja.get(String(headers.authorization || '').replace(/^Bearer /, ''));
       return responder(200, (so ? LOJAS.filter((l) => l.id === so) : LOJAS).map((l) => ({ id: l.id, name: l.name })));
+    }
+    // ---------- situacao da loja e interrupcoes ----------
+    let mst = c.match(/^\/merchant\/v1\.0\/merchants\/([^/]+)\/(status|interruptions)(?:\/([^/]+))?$/);
+    if (mst) {
+      const [, mer, rec, intId] = mst;
+      if (!LOJAS.some((l) => l.id === mer) && !leniente) return responder(404, { error: { message: 'merchant não encontrado' } });
+      const lista = interrupcoesSim.get(mer) || [];
+      const agora = Date.now();
+      const valendo = lista.filter((x) => new Date(x.start).getTime() <= agora && new Date(x.end).getTime() > agora);
+      if (rec === 'status' && metodo === 'GET') {
+        const bloq = bloqueioSim.get(mer);
+        const state = bloq ? 'ERROR' : valendo.length ? 'CLOSED' : 'OK';
+        const validations = [];
+        if (valendo.length) validations.push({ id: 'unavailabilities', code: 'during.interruption', state: 'CLOSED', message: { title: 'Loja pausada', subtitle: valendo[0].description } });
+        if (bloq) validations.push({ id: 'is-connected', code: 'bloqueio', state: 'ERROR', message: { title: bloq, subtitle: bloq } });
+        return responder(200, [{ operation: 'DELIVERY', salesChannel: 'IFOOD', available: state === 'OK', state, message: { title: state === 'OK' ? 'Loja aberta' : validations[0].message.title, subtitle: state === 'OK' ? '' : validations[0].message.subtitle }, validations }]);
+      }
+      if (rec === 'interruptions' && !intId && metodo === 'GET') return responder(200, lista.filter((x) => new Date(x.end).getTime() > agora));
+      if (rec === 'interruptions' && !intId && metodo === 'POST') {
+        if (!b.start || !b.end || !(new Date(b.end) > new Date(b.start))) return responder(400, { error: { message: 'start e end são obrigatórios (end depois de start)' } });
+        const novo = { id: id(), description: String(b.description || ''), start: b.start, end: b.end };
+        interrupcoesSim.set(mer, [...lista, novo]);
+        acoes.push({ acao: 'interrupcao_criar', merchantId: mer, ...novo });
+        return responder(201, novo);
+      }
+      if (rec === 'interruptions' && intId && metodo === 'DELETE') {
+        if (!lista.some((x) => x.id === intId)) return responder(404, { error: { message: 'interrupção não encontrada' } });
+        interrupcoesSim.set(mer, lista.filter((x) => x.id !== intId));
+        acoes.push({ acao: 'interrupcao_remover', merchantId: mer, id: intId });
+        return responder(204);
+      }
+      return responder(405, { error: { message: 'método não suportado' } });
     }
     if (c === '/events/v1.0/events:polling') {
       const lojas = String(headers['x-polling-merchants'] || '').split(',').filter(Boolean);

@@ -4,6 +4,7 @@ import { useConfirm, useToast } from '../../context/UiContext.jsx';
 import { Field, Modal } from '../../components/ui.jsx';
 import { brl, parseNumero } from '../../utils/format';
 import { enviarImagem } from '../../utils/imagem';
+import StatusLoja from '../../components/StatusLoja.jsx';
 
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const valor = (v) => (v === null || v === undefined ? '' : String(v).replace('.', ','));
@@ -41,7 +42,7 @@ export default function Geral({ dados, onMudou }) {
         <div className="ped-head" style={{ marginBottom: 6 }}>
           <h3 style={{ margin: 0 }}>Situação da loja</h3>
           <div className="lv-acoes">
-            {c.publicada && <button type="button" onClick={() => salvar({ pausada: !c.pausada }, c.pausada ? 'Loja voltou a receber pedidos' : 'Loja pausada: o site não aceita pedidos')}>{c.pausada ? 'Retomar pedidos' : 'Pausar pedidos'}</button>}
+            {c.publicada && c.pausada && <button type="button" onClick={() => salvar({ pausada: false }, 'Loja voltou a receber pedidos')}>Retomar pedidos</button>}
             {c.publicada
               ? <button type="button" className="perigo" onClick={() => publicar(false)}>Tirar do ar</button>
               : <button type="button" className="btn-primario" onClick={() => publicar(true)}>Publicar loja</button>}
@@ -52,6 +53,7 @@ export default function Geral({ dados, onMudou }) {
             : c.pausada ? 'A loja está no ar, mas pausada: os clientes veem os produtos e não conseguem pedir.'
               : dados.situacao.ok ? 'A loja está no ar e recebendo pedidos.' : `A loja está no ar, mas não recebe pedidos agora: ${dados.situacao.motivo}.`}
         </p>
+        {c.publicada && c.location_id && <StatusLoja locationId={c.location_id} compacto />}
         {dados.pendencias.length > 0 && (
           <div className="ped-nota">
             <b>Para a loja funcionar:</b>

@@ -276,12 +276,38 @@ function situacaoHorario(horarios, agora = agoraSP()) {
   return { aberta: false, sempre_aberta: false, fecha_as: null, proxima_abertura: null };
 }
 
+// "20:45" (hoje) ou "25/12 às 08:00", no fuso de Sao Paulo.
+function quandoVolta(fim, agora = new Date()) {
+  const f = new Date(fim);
+  const p = (d) => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: FUSO, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map((x) => [x.type, x.value]));
+  const a = p(agora);
+  const b = p(f);
+  const hora = `${b.hour}:${b.minute}`;
+  return a.year === b.year && a.month === b.month && a.day === b.day ? hora : `${b.day}/${b.month} às ${hora}`;
+}
+
+// Pausas/fechamentos/aberturas do Status da loja valendo agora para o site (copia em lv_lojas.pausas).
+function pausasAgora(loja, agora = new Date()) {
+  const lista = Array.isArray(loja.pausas) ? loja.pausas : [];
+  return lista.filter((p) => new Date(p.inicio) <= agora && (!p.fim || new Date(p.fim) > agora));
+}
+
 // Recebendo pedidos agora? Devolve o motivo quando nao.
-function recebendoPedidos(loja) {
-  const hor = situacaoHorario(loja.horarios);
+function recebendoPedidos(loja, agora = new Date()) {
+  const hor = situacaoHorario(loja.horarios, agoraSP(agora));
   if (!loja.publicada) return { ok: false, motivo: 'a loja está fora do ar', horario: hor };
   if (!loja.location_id) return { ok: false, motivo: 'a loja ainda não está configurada para receber pedidos', horario: hor };
   if (loja.pausada) return { ok: false, motivo: 'a loja não está recebendo pedidos no momento', horario: hor };
+  const valendo = pausasAgora(loja, agora);
+  const parada = valendo.filter((p) => p.tipo !== 'aberta').sort((x, y) => (y.fim ? new Date(y.fim) : Infinity) - (x.fim ? new Date(x.fim) : Infinity))[0];
+  if (parada) {
+    const volta = parada.fim ? quandoVolta(parada.fim, agora) : null;
+    const motivo = parada.tipo === 'pausa'
+      ? (volta ? `a loja está pausada no momento: voltamos às ${volta}` : 'a loja está pausada no momento')
+      : (volta ? `a loja está fechada: abre ${/às/.test(volta) ? `em ${volta}` : `às ${volta}`}` : 'a loja está fechada no momento');
+    return { ok: false, motivo, pausada_ate: parada.fim || null, horario: hor };
+  }
+  if (!hor.aberta && valendo.some((p) => p.tipo === 'aberta')) return { ok: true, motivo: null, horario: { ...hor, aberta: true, fora_do_horario: true } };
   if (!hor.aberta) {
     const p = hor.proxima_abertura;
     return { ok: false, motivo: p ? `a loja está fechada: abre ${p.dia} às ${p.hora}` : 'a loja está fechada', horario: hor };
@@ -1180,7 +1206,7 @@ function iniciarVarredura() {
 module.exports = {
   cardapio, FORMAS_ENTREGA, formasNaEntrega,
   db, gerarChave, hashChave, moduloLigado, lojaPorChave, lojaPorHost, lojaPorSubdominio, lojaIdDoHost, limparCacheHost, dominioBase,
-  lojaDaEmpresa, dominiosDaLoja, normalizarSubdominio, sugerirSubdominio, normalizarDominio, enderecosDaLoja, temaEfetivo, normalizarTema, TEMA_PADRAO, MODELOS, tipoValido, fluxoDaLoja, FONTES, BLOCOS, agoraSP, normalizarHorarios, situacaoHorario, recebendoPedidos, precoDoProduto,
+  lojaDaEmpresa, dominiosDaLoja, normalizarSubdominio, sugerirSubdominio, normalizarDominio, enderecosDaLoja, temaEfetivo, normalizarTema, TEMA_PADRAO, MODELOS, tipoValido, fluxoDaLoja, FONTES, BLOCOS, agoraSP, normalizarHorarios, situacaoHorario, recebendoPedidos, pausasAgora, quandoVolta, precoDoProduto,
   faixasDoRaio, decidirRaio, catalogo, produto, categorias, dadosPublicos, urlImagem, calcularCarrinho, entregaDoBairro, validarCupom, descontoDoCupom, semAcento,
   guardarCredenciaisMp, tokenMp, cobrar, pagamentoPublico, aplicarPagamentoMp, estornarPedido, receberAvisoMp, varrerPagamentos, cancelarPedido,
   iniciarVarredura, iniciarVarreduraEnvios, varrerEnvios, SITUACAO_MP, n2,

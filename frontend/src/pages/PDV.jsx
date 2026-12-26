@@ -17,6 +17,7 @@ import VendasDoCaixa from '../components/VendasDoCaixa.jsx';
 import * as off from '../utils/pdvOffline';
 import Cupom, { imprimirCupom as abrirImpressao, modoAutomatico, configDaVenda } from '../components/Cupom.jsx';
 import { ResumoCaixa, TicketCaixa, imprimirFechamento } from '../components/FechamentoCaixa.jsx';
+import FecharCaixaModal from '../components/FecharCaixaModal.jsx';
 import EscolherComplementos, { assinatura, precoComplementos, textoComplementos } from '../components/EscolherComplementos.jsx';
 
 const TROCOS_RAPIDOS = [10, 20, 50, 100, 200];
@@ -49,7 +50,8 @@ export default function PDV() {
   const location = useLocation();
   const podeSangria = podeAcessar(user, 'SangriaSuprimento');
   const podeDesconto = podeAcessar(user, 'Desconto');
-  const podeFechar = podeAcessar(user, 'FecharCaixa');
+  // Fechar o caixa e so do Administrador: os outros abrem a janela e um administrador digita a senha.
+  const ehAdmin = !!user && user.perfil === 'Administrador';
   // ---------- sem internet (copia da loja e fila de vendas no computador: utils/pdvOffline.js) ----------
   const empresaId = user && user.empresaId;
   const [semInternet, setSemInternet] = useState(typeof navigator !== 'undefined' && navigator.onLine === false);
@@ -136,6 +138,22 @@ export default function PDV() {
       loadSession(terminalId);
     }
   }, [terminalId, loadSession]);
+
+  // O administrador pode fechar o caixa de outro computador (relatorio): confere a cada minuto e ao voltar para a janela.
+  const sessaoId = session && session.id;
+  useEffect(() => {
+    if (!sessaoId || !terminalId || semInternet) return undefined;
+    const conferir = () => api.get(`/cash-sessions/current?terminal_id=${terminalId}`).then((s) => {
+      if (s && s.id === sessaoId) return;
+      if (empresaId) off.guardarCaixa(empresaId, terminalId, s);
+      setSession(s);
+      setFecharAberto(false);
+      if (!s) toast.erro('Este caixa foi fechado por um administrador.');
+    }).catch(() => {});
+    const t = setInterval(conferir, 60000);
+    window.addEventListener('focus', conferir);
+    return () => { clearInterval(t); window.removeEventListener('focus', conferir); };
+  }, [sessaoId, terminalId, semInternet, empresaId, toast]);
 
   async function abrirCaixa(e) {
     e.preventDefault();
@@ -800,6 +818,7 @@ export default function PDV() {
       setPagamentoAberto(false);
     } catch (err) {
       toast.erro(err);
+      if (/caixa fechado/i.test(err.message || '')) { setPagamentoAberto(false); loadSession(terminalId); }
     } finally {
       setEnviando(false);
     }
@@ -864,7 +883,6 @@ export default function PDV() {
   const [movValor, setMovValor] = useState('');
   const [movMotivo, setMovMotivo] = useState('');
   const [fecharAberto, setFecharAberto] = useState(false);
-  const [valorContado, setValorContado] = useState('');
   const [fechamentoResultado, setFechamentoResultado] = useState(null);
   const [ticketCaixa, setTicketCaixa] = useState(null);
 
@@ -881,17 +899,12 @@ export default function PDV() {
     } catch (err) { toast.erro(err); }
   }
 
-  async function fecharCaixa(e) {
-    e.preventDefault();
-    if (cart.length > 0) { toast.erro('Finalize ou cancele a venda em andamento antes de fechar o caixa.'); return; }
-    if (semInternet) { toast.erro('Sem internet: o caixa só pode ser fechado com conexão.'); return; }
-    if (pendentes.length > 0) { toast.erro('Ainda há vendas feitas sem internet para enviar: espere o envio terminar antes de fechar o caixa.'); return; }
-    try {
-      const resultado = await api.post(`/cash-sessions/${session.id}/close`, { valor_informado: parseNumero(valorContado || '0') });
-      setFecharAberto(false);
-      setValorContado('');
-      setFechamentoResultado(resultado);
-    } catch (err) { toast.erro(err); }
+  // Motivo que impede fechar agora (ou null).
+  function impedimentoFechar() {
+    if (cart.length > 0) return 'Finalize ou cancele a venda em andamento antes de fechar o caixa.';
+    if (semInternet) return 'Sem internet: o caixa só pode ser fechado com conexão.';
+    if (pendentes.length > 0) return 'Ainda há vendas feitas sem internet para enviar: espere o envio terminar antes de fechar o caixa.';
+    return null;
   }
 
   // Sai do modo PDV (a mesma saida do botao "Sair do PDV"); com itens no carrinho pede confirmacao.
@@ -936,7 +949,7 @@ export default function PDV() {
       if (e.key === 'F4') { e.preventDefault(); if (podeSangria) setMovModalAberto(true); }
       if (e.key === 'F6') { e.preventDefault(); cancelarVendaAtual(); }
       if (e.key === 'F7') { e.preventDefault(); setVendasCaixaAberto(true); }
-      if (e.key === 'F8') { e.preventDefault(); if (podeFechar) setFecharAberto(true); }
+      if (e.key === 'F8') { e.preventDefault(); setFecharAberto(true); }
       if (e.key === 'F9' && ultimaVendaId) { e.preventDefault(); imprimirCupom(ultimaVendaId); }
       // Esc: limpa a busca; com a busca ja vazia, sai do modo PDV.
       if (e.key === 'Escape') {
@@ -1019,7 +1032,7 @@ export default function PDV() {
           {podeSangria && <button onClick={() => setMovModalAberto(true)}>Sangria/Suprimento <kbd>F4</kbd></button>}
           <button onClick={() => setVendasCaixaAberto(true)}>Vendas deste caixa <kbd>F7</kbd></button>
           {ultimaVendaId && <button onClick={() => imprimirCupom(ultimaVendaId)}>Reimprimir cupom <kbd>F9</kbd></button>}
-          {podeFechar && <button onClick={() => setFecharAberto(true)}>Fechar caixa <kbd>F8</kbd></button>}
+          <button onClick={() => setFecharAberto(true)}>{ehAdmin ? '' : '🔒 '}Fechar caixa <kbd>F8</kbd></button>
         </div>
       </div>
 
@@ -1523,15 +1536,9 @@ export default function PDV() {
       )}
 
       {fecharAberto && (
-        <Modal titulo="Fechar caixa" subtitulo="Conte o dinheiro da gaveta e informe o total." onClose={() => setFecharAberto(false)}>
-          <form className="form-stack" onSubmit={fecharCaixa}>
-            <Field label="Valor contado em dinheiro"><input inputMode="decimal" autoFocus placeholder="0,00" value={valorContado} onChange={(e) => setValorContado(e.target.value)} required /></Field>
-            <div className="modal-actions">
-              <button type="button" onClick={() => setFecharAberto(false)}>Voltar</button>
-              <button type="submit">Fechar caixa</button>
-            </div>
-          </form>
-        </Modal>
+        <FecharCaixaModal sessaoId={session.id} ehAdmin={ehAdmin} operador={user.nome} impedimento={impedimentoFechar}
+          onClose={() => setFecharAberto(false)}
+          onFechado={(resultado) => { setFecharAberto(false); setFechamentoResultado(resultado); }} />
       )}
 
       {escolhendo && (

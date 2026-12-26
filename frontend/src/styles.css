@@ -703,6 +703,8 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 5px; border-radius: 5
 .pagamento-resumo .troco.destaque strong { font-size: 26px; }
 .pagamento-resumo .falta { color: var(--err); }
 .abertura-caixa .btn-primario { width: 100%; padding: 14px; }
+.autoriza-bloco { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--accent-soft); border: 1px solid var(--gold-light); }
+.autoriza-titulo { font-weight: 800; font-size: 14px; }
 .fech-caixa { max-width: 520px; margin: 30px auto; }
 .fech-titulo { color: var(--ivory); font-size: 16px; margin: 22px 0 2px; }
 .fech-total { font-weight: 700; font-size: 15px !important; color: var(--gold-light); }

@@ -6,6 +6,7 @@ const { getOwned } = require('../utils/tenant');
 const { assertLocationAccess } = require('../utils/access');
 const { HttpError } = require('../utils/http');
 const { configEfetiva } = require('../utils/cupom');
+const autorizacao = require('../services/autorizacaoCancelamento');
 
 const router = express.Router();
 
@@ -257,10 +258,20 @@ router.post('/cash-sessions/:id/movements', requireArea('Vendas'), requireArea('
   }
 });
 
-router.post('/cash-sessions/:id/close', requireArea('Vendas'), requireArea('FecharCaixa'), async (req, res) => {
+// Administradores que podem autorizar o fechamento no PDV de quem esta vendendo.
+router.get('/cash-sessions/:id/autorizadores', requireArea('Vendas'), async (req, res) => {
+  res.json(await autorizacao.administradores(pool, req.user.tenantId));
+});
+
+// Fechar o caixa e so do Administrador: logado, ou digitando a senha no PDV do funcionario.
+router.post('/cash-sessions/:id/close', requireArea('Vendas'), async (req, res) => {
   const { valor_informado } = req.body || {};
   const informado = Number(valor_informado);
   if (!(informado >= 0)) return res.status(400).json({ erro: 'valor_informado (>=0) é obrigatório' });
+
+  const autorizador = req.user.perfil === 'Administrador' ? null : await autorizacao.verificarAdministrador(pool, {
+    tenantId: req.user.tenantId, solicitanteId: req.user.id, autorizacao: (req.body || {}).autorizacao,
+  });
 
   const client = await pool.connect();
   try {
@@ -281,11 +292,11 @@ router.post('/cash-sessions/:id/close', requireArea('Vendas'), requireArea('Fech
 
     await logAudit(client, {
       tenantId: req.user.tenantId,
-      usuarioId: req.user.id,
+      usuarioId: autorizador ? autorizador.id : req.user.id,
       acao: 'fechar_caixa',
       recurso: 'cash_sessions',
       recursoId: req.params.id,
-      detalhes: { esperado, informado, diferenca },
+      detalhes: { esperado, informado, diferenca, ...(autorizador ? { no_pdv_de: req.user.id } : {}) },
     });
 
     await client.query('COMMIT');

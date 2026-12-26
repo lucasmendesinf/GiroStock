@@ -235,6 +235,63 @@ router.get('/reports/cash-sessions', requireArea('Relatorios'), async (req, res)
   res.json(rows);
 });
 
+// Fechamento por funcionario (so o Administrador): um "turno" e o que cada usuario vendeu em cada caixa.
+// Quem abriu o caixa: inicio/saida = abertura/fechamento. Quem vendeu no caixa de outro: primeira/ultima venda.
+const sqlTurnos = (where) => `
+  SELECT cs.id AS sessao_id, k.operador_id, u.nome AS operador_nome, l.nome AS location_nome, t.nome AS terminal_nome,
+         (k.operador_id = cs.usuario_abertura_id) AS abriu, (cs.fechado_em IS NULL) AS em_aberto,
+         CASE WHEN k.operador_id = cs.usuario_abertura_id THEN cs.aberto_em ELSE a.primeira END AS inicio,
+         CASE WHEN cs.fechado_em IS NULL THEN NULL WHEN k.operador_id = cs.usuario_abertura_id THEN cs.fechado_em ELSE a.ultima END AS saida,
+         a.vendas, a.canceladas, a.total,
+         COALESCE(v.dinheiro, 0) AS dinheiro, COALESCE(v.pix, 0) AS pix, COALESCE(v.debito, 0) AS cartao_debito,
+         COALESCE(v.credito, 0) AS cartao_credito, COALESCE(v.outras, 0) AS outras_formas
+    FROM cash_sessions cs
+    JOIN cash_registers cr ON cr.id = cs.cash_register_id
+    JOIN terminals t ON t.id = cr.terminal_id
+    JOIN locations l ON l.id = t.location_id
+    CROSS JOIN LATERAL (
+      SELECT cs.usuario_abertura_id AS operador_id
+      UNION SELECT s.operador_id FROM sales s WHERE s.cash_session_id = cs.id
+    ) k
+    JOIN users u ON u.id = k.operador_id
+    CROSS JOIN LATERAL (
+      SELECT COUNT(*) FILTER (WHERE s.status = 'concluida')::int AS vendas,
+             COUNT(*) FILTER (WHERE s.status = 'cancelada')::int AS canceladas,
+             COALESCE(SUM(s.total) FILTER (WHERE s.status = 'concluida'), 0) AS total,
+             MIN(s.criado_em) AS primeira, MAX(s.criado_em) AS ultima
+        FROM sales s WHERE s.cash_session_id = cs.id AND s.operador_id = k.operador_id
+    ) a
+    LEFT JOIN LATERAL (
+      SELECT SUM(vp.valor) FILTER (WHERE vp.forma = 'dinheiro') AS dinheiro,
+             SUM(vp.valor) FILTER (WHERE vp.forma = 'pix') AS pix,
+             SUM(vp.valor) FILTER (WHERE vp.forma = 'cartao_debito') AS debito,
+             SUM(vp.valor) FILTER (WHERE vp.forma = 'cartao_credito') AS credito,
+             SUM(vp.valor) FILTER (WHERE vp.forma NOT IN ('dinheiro', 'pix', 'cartao_debito', 'cartao_credito')) AS outras
+        FROM sales s JOIN v_sale_pagamentos vp ON vp.sale_id = s.id
+       WHERE s.cash_session_id = cs.id AND s.operador_id = k.operador_id AND s.status = 'concluida'
+    ) v ON true
+   WHERE ${where}
+   ORDER BY cs.aberto_em DESC, u.nome
+   LIMIT 2000`;
+
+router.get('/reports/funcionarios', requireArea('Relatorios'), async (req, res) => {
+  if (req.user.perfil !== 'Administrador') throw new HttpError(403, 'o fechamento por funcionário é só do administrador da empresa');
+  const params = [req.user.tenantId];
+  let where = 'cs.tenant_id = $1';
+  const locais = filtroLocais(req.user, req.query.location_id);
+  if (locais) {
+    params.push(locais);
+    where += ` AND t.location_id = ANY($${params.length}::uuid[])`;
+  }
+  const semPeriodo = { where, params: [...params] };
+  const periodo = filtroPeriodo('cs.aberto_em', req.query, params);
+  const turnos = await pool.query(sqlTurnos(where + periodo), params);
+  // caixas ainda abertos fora do periodo: o administrador precisa enxergar para fechar
+  const abertos = await pool.query(sqlTurnos(`${semPeriodo.where} AND cs.fechado_em IS NULL`), semPeriodo.params);
+  const jaListados = new Set(turnos.rows.map((r) => r.sessao_id));
+  res.json({ turnos: turnos.rows, abertos_fora: abertos.rows.filter((r) => r.abriu && !jaListados.has(r.sessao_id)) });
+});
+
 // ---------------------------------------------------------------- relatorios avancados
 // Canal de venda: venda que veio de um pedido leva a origem do pedido; venda direta no caixa = "pdv".
 const CANAL = `COALESCE((SELECT o.origem FROM orders o WHERE o.sale_id = s.id LIMIT 1), 'pdv')`;

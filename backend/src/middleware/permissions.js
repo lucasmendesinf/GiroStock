@@ -4,10 +4,10 @@ const { POR_CHAVE } = require('../config/modulos');
 // individuais (users.permissoes) que liberam ou bloqueiam permissoes especificas.
 const MATRIX = {
   'Administrador':        { Vendas: true,  Estoque: true,  Financeiro: true,  Relatorios: true,  Configuracoes: true,  CancelarVendas: true,  SangriaSuprimento: true,  Desconto: true,  FecharCaixa: true,  Pedidos: true, Clientes: true, Garcom: true, ReceberNoApp: true, Comissoes: true, LojaVirtual: true, Eventos: true, EditarProdutos: true, EditarFornecedores: true, EditarInsumos: true, ModoTeste: false, Master: false },
-  'Gerente':              { Vendas: true,  Estoque: true,  Financeiro: false, Relatorios: true,  Configuracoes: false, CancelarVendas: true,  SangriaSuprimento: true,  Desconto: true,  FecharCaixa: true,  Pedidos: true, Clientes: true, Garcom: true, ReceberNoApp: true, Comissoes: true, LojaVirtual: false, Eventos: true, EditarProdutos: false, EditarFornecedores: false, EditarInsumos: false, ModoTeste: false, Master: false },
-  'Caixa/Operador':       { Vendas: true,  Estoque: false, Financeiro: false, Relatorios: false, Configuracoes: false, CancelarVendas: false, SangriaSuprimento: false, Desconto: false, FecharCaixa: true,  Pedidos: true, Clientes: false, Garcom: false, ReceberNoApp: false, Comissoes: false, LojaVirtual: false, Eventos: false, EditarProdutos: false, EditarFornecedores: false, EditarInsumos: false, ModoTeste: false, Master: false },
+  'Gerente':              { Vendas: true,  Estoque: true,  Financeiro: false, Relatorios: true,  Configuracoes: false, CancelarVendas: true,  SangriaSuprimento: true,  Desconto: true,  FecharCaixa: false, Pedidos: true, Clientes: true, Garcom: true, ReceberNoApp: true, Comissoes: true, LojaVirtual: false, Eventos: true, EditarProdutos: false, EditarFornecedores: false, EditarInsumos: false, ModoTeste: false, Master: false },
+  'Caixa/Operador':       { Vendas: true,  Estoque: false, Financeiro: false, Relatorios: false, Configuracoes: false, CancelarVendas: false, SangriaSuprimento: false, Desconto: false, FecharCaixa: false, Pedidos: true, Clientes: false, Garcom: false, ReceberNoApp: false, Comissoes: false, LojaVirtual: false, Eventos: false, EditarProdutos: false, EditarFornecedores: false, EditarInsumos: false, ModoTeste: false, Master: false },
   'Estoque':              { Vendas: false, Estoque: true,  Financeiro: false, Relatorios: false, Configuracoes: false, CancelarVendas: false, SangriaSuprimento: false, Desconto: false, FecharCaixa: false, Pedidos: false, Clientes: false, Garcom: false, ReceberNoApp: false, Comissoes: false, LojaVirtual: false, Eventos: false, EditarProdutos: false, EditarFornecedores: false, EditarInsumos: false, ModoTeste: false, Master: false },
-  'Lanchonete/Cozinha':   { Vendas: true,  Estoque: true,  Financeiro: false, Relatorios: false, Configuracoes: false, CancelarVendas: false, SangriaSuprimento: false, Desconto: false, FecharCaixa: true,  Pedidos: true, Clientes: false, Garcom: false, ReceberNoApp: false, Comissoes: false, LojaVirtual: false, Eventos: false, EditarProdutos: false, EditarFornecedores: false, EditarInsumos: false, ModoTeste: false, Master: false },
+  'Lanchonete/Cozinha':   { Vendas: true,  Estoque: true,  Financeiro: false, Relatorios: false, Configuracoes: false, CancelarVendas: false, SangriaSuprimento: false, Desconto: false, FecharCaixa: false, Pedidos: true, Clientes: false, Garcom: false, ReceberNoApp: false, Comissoes: false, LojaVirtual: false, Eventos: false, EditarProdutos: false, EditarFornecedores: false, EditarInsumos: false, ModoTeste: false, Master: false },
   'Financeiro':           { Vendas: false, Estoque: false, Financeiro: true,  Relatorios: true,  Configuracoes: false, CancelarVendas: false, SangriaSuprimento: false, Desconto: false, FecharCaixa: false, Pedidos: false, Clientes: false, Garcom: false, ReceberNoApp: false, Comissoes: false, LojaVirtual: false, Eventos: false, EditarProdutos: false, EditarFornecedores: false, EditarInsumos: false, ModoTeste: false, Master: false },
   // Garcom: so o app de comandas no celular (nenhuma outra area).
   'Garçom':               { Vendas: false, Estoque: false, Financeiro: false, Relatorios: false, Configuracoes: false, CancelarVendas: false, SangriaSuprimento: false, Desconto: false, FecharCaixa: false, Pedidos: false, Clientes: false, Garcom: true, ReceberNoApp: false, Comissoes: false,  LojaVirtual: false, Eventos: false, EditarProdutos: false, EditarFornecedores: false, EditarInsumos: false, ModoTeste: false, Master: false },
@@ -21,7 +21,6 @@ const PERMISSOES = {
   Vendas: 'PDV: abrir o caixa e vender',
   SangriaSuprimento: 'PDV: fazer sangria e suprimento',
   Desconto: 'PDV: dar desconto na venda',
-  FecharCaixa: 'PDV: fechar o caixa',
   Pedidos: 'Pedidos da lanchonete: gerar no PDV, acompanhar e finalizar',
   Clientes: 'Clientes: base de clientes, segmentos e mensagens',
   Garcom: 'Garçom: usar o app de comandas no celular',
@@ -44,7 +43,8 @@ const PERMISSOES = {
 function areasEfetivas(perfil, overrides) {
   const base = { ...(MATRIX[perfil] || {}) };
   for (const [chave, valor] of Object.entries(overrides || {})) {
-    if (chave !== 'Master' && chave in base && typeof valor === 'boolean') base[chave] = valor;
+    // FecharCaixa: fechar o caixa e so do Administrador (ajuste antigo gravado no usuario nao vale mais)
+    if (chave !== 'Master' && chave !== 'FecharCaixa' && chave in base && typeof valor === 'boolean') base[chave] = valor;
   }
   return base;
 }

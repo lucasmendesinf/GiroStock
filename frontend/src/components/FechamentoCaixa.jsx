@@ -94,6 +94,39 @@ export function TicketCaixa({ resumo: r }) {
   );
 }
 
+// Cupom do fechamento de UM funcionario (soma dos turnos escolhidos), com as duas assinaturas.
+export function TicketFuncionario({ dados: d }) {
+  const largura = d.largura_mm === 58 ? 58 : 80;
+  return (
+    <div className="cupom-print" aria-hidden="true">
+      <style>{`@media print { @page { size: ${largura}mm auto; margin: 0; } }`}</style>
+      <div className="cupom-doc" style={{ width: `${largura - 6}mm` }}>
+        <div className="cupom-centro cupom-total">FECHAMENTO DO FUNCIONÁRIO</div>
+        <div className="cupom-centro">{d.empresa_nome}</div>
+        <div className="cupom-centro">{d.operador_nome}</div>
+        <div className="cupom-linha" />
+        <Linha a="Início" b={dataHora(d.inicio)} />
+        <Linha a="Saída" b={d.saida ? dataHora(d.saida) : 'em aberto'} />
+        <div className="cupom-linha" />
+        <Linha a="Aprovadas" b={d.vendas} />
+        <Linha a="Canceladas" b={d.canceladas} />
+        <div className="cupom-linha" />
+        {d.formas.map(([nome, valor]) => <Linha key={nome} a={nome} b={brl(valor)} />)}
+        <div className="cupom-linha" />
+        <div className="cupom-total"><Linha a="VALOR TOTAL" b={brl(d.total)} forte /></div>
+        <div className="cupom-linha" />
+        <div className="cupom-centro cupom-pequeno">Impresso em {dataHora(new Date().toISOString())}</div>
+        <br />
+        <div className="cupom-centro">______________________________</div>
+        <div className="cupom-centro cupom-pequeno">Funcionário</div>
+        <br />
+        <div className="cupom-centro">______________________________</div>
+        <div className="cupom-centro cupom-pequeno">Responsável</div>
+      </div>
+    </div>
+  );
+}
+
 const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 // Renderiza o ticket (pelo setter do estado da tela) e abre a janela de impressao.

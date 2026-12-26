@@ -78,4 +78,27 @@ async function verificar(db, { tenantId, solicitanteId, locationId, autorizacao,
   return { id: u.id, nome: u.nome, master: false };
 }
 
-module.exports = { autorizadores, verificar, MAX_FALHAS };
+// ---- fechamento de caixa: so um Administrador da empresa (o proprio usuario logado ou um que digita a senha no PDV)
+async function administradores(db, tenantId) {
+  const { rows } = await db.query(
+    `SELECT id, nome FROM users WHERE tenant_id = $1 AND ativo AND perfil = 'Administrador' ORDER BY nome`, [tenantId]
+  );
+  return rows;
+}
+
+// autorizacao: { usuario_id, senha }. Mesmo bloqueio por senhas erradas do cancelamento. Devolve { id, nome }.
+async function verificarAdministrador(db, { tenantId, solicitanteId, autorizacao }) {
+  conferirBloqueio(solicitanteId);
+  const a = autorizacao || {};
+  const senha = String(a.senha || '');
+  if (!isUuid(a.usuario_id) || !senha) {
+    throw new HttpError(403, 'somente um administrador da empresa fecha o caixa: informe o administrador e a senha dele', { precisa_autorizacao: true });
+  }
+  const u = (await db.query(`SELECT id, nome, perfil, senha_hash, ativo, tenant_id FROM users WHERE id = $1`, [a.usuario_id])).rows[0];
+  const pode = u && u.ativo && u.tenant_id === tenantId && u.perfil === 'Administrador';
+  if (!pode || !(await bcrypt.compare(senha, u.senha_hash))) throw negar(solicitanteId);
+  falhas.delete(solicitanteId);
+  return { id: u.id, nome: u.nome };
+}
+
+module.exports = { autorizadores, verificar, administradores, verificarAdministrador, MAX_FALHAS };

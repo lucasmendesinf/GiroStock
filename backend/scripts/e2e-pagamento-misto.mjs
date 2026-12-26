@@ -172,7 +172,7 @@ check('vendas do caixa 5 (unica e mistas) concluidas', [f1, f2, f3, f3b].every((
 const mov = await api('POST', `/cash-sessions/${T5.sessao}/movements`, { tipo: 'suprimento', valor: 30, motivo: 'troco' }, GER);
 const san = await api('POST', `/cash-sessions/${T5.sessao}/movements`, { tipo: 'sangria', valor: 20, motivo: 'banco' }, GER);
 const esperadoReal = 200 + 100 + 50 + 66.66 + (mov.s === 201 ? 30 : 0) - (san.s === 201 ? 20 : 0);
-const fecha = await api('POST', `/cash-sessions/${T5.sessao}/close`, { valor_informado: Number(esperadoReal.toFixed(2)) }, GER);
+const fecha = await api('POST', `/cash-sessions/${T5.sessao}/close`, { valor_informado: Number(esperadoReal.toFixed(2)) }, ADM);
 check('fechamento: esperado = inicial 200 + dinheiro (100 + 50 + 66,66) + suprimento 30 - sangria 20 = ' + esperadoReal.toFixed(2), fecha.s === 200 && cent(fecha.j.valor_esperado_fechamento) === cent(esperadoReal) && cent(fecha.j.diferenca) === 0, [mov.s, san.s, fecha.j]);
 
 // Resumo do fechamento (conferencia com a maquininha e ticket impresso)

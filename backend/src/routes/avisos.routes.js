@@ -5,6 +5,7 @@
 const express = require('express');
 const pool = require('../db/pool');
 const { filtroLocais } = require('../utils/access');
+const { HttpError } = require('../utils/http');
 
 const router = express.Router();
 
@@ -62,6 +63,23 @@ router.get('/avisos/pedidos', async (req, res) => {
     lista.sort((a, b) => new Date(a.criado_em) - new Date(b.criado_em));
   }
   res.json({ pedidos: lista });
+});
+
+// ---- Novidades do sistema: qual o administrador ja leu (o conteudo fica no front) ----
+function soAdministrador(req) {
+  if (req.user.perfil !== 'Administrador' || req.user.suporte || req.user.suporteTeste) throw new HttpError(403, 'só o administrador da empresa');
+}
+router.get('/novidades/vista', async (req, res) => {
+  soAdministrador(req);
+  const { rows } = await pool.query(`SELECT novidade_vista FROM users WHERE id = $1 AND tenant_id = $2`, [req.user.id, req.user.tenantId]);
+  res.json({ vista: rows[0] ? rows[0].novidade_vista : null });
+});
+router.post('/novidades/vista', async (req, res) => {
+  soAdministrador(req);
+  const id = String((req.body || {}).id || '').trim();
+  if (!id || id.length > 40) throw new HttpError(400, 'novidade inválida');
+  await pool.query(`UPDATE users SET novidade_vista = $3 WHERE id = $1 AND tenant_id = $2`, [req.user.id, req.user.tenantId, id]);
+  res.status(204).end();
 });
 
 module.exports = router;

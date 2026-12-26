@@ -705,6 +705,13 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 5px; border-radius: 5
 .abertura-caixa .btn-primario { width: 100%; padding: 14px; }
 .autoriza-bloco { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--accent-soft); border: 1px solid var(--gold-light); }
 .autoriza-titulo { font-weight: 800; font-size: 14px; }
+.user-box button.novidades-botao { position: relative; white-space: nowrap; }
+.novidades-ponto { position: absolute; top: -3px; right: -3px; width: 11px; height: 11px; border-radius: 50%; background: var(--err); }
+.novidades-item { display: flex; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.novidades-item i { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--panel-alt); display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 18px; }
+.novidades-item b { display: block; margin-bottom: 3px; }
+.novidades-item span { color: var(--muted); font-size: 13px; line-height: 1.5; }
+@media (max-width: 900px) { .novidades-botao span { display: none; } }
 .fech-caixa { max-width: 520px; margin: 30px auto; }
 .fech-titulo { color: var(--ivory); font-size: 16px; margin: 22px 0 2px; }
 .fech-total { font-weight: 700; font-size: 15px !important; color: var(--gold-light); }

@@ -13,6 +13,7 @@ import Manutencao from './pages/Manutencao.jsx';
 import AvisoGlobal from './components/AvisoGlobal.jsx';
 import AvisoEmpresa from './components/AvisoEmpresa.jsx';
 import SuporteFaixa from './components/SuporteFaixa.jsx';
+import Novidades from './components/Novidades.jsx';
 import DadosEmpresa from './components/DadosEmpresa.jsx';
 import AlterarEmail from './components/AlterarEmail.jsx';
 import { Logo } from './components/Logo.jsx';
@@ -214,6 +215,7 @@ function Layout({ children }) {
           {telas.map((t) => <NavLink key={t.path} to={t.path}>{t.label}</NavLink>)}
         </nav>
         <div className="user-box">
+          <Novidades />
           <ThemeToggle />
           <div className="conta">
             <button type="button" className="conta-botao" aria-expanded={contaAberta} onClick={() => setContaAberta(!contaAberta)}>

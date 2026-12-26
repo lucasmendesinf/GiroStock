@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { api } from '../api/client';
 import { useToast, useConfirm } from '../context/UiContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -44,7 +44,9 @@ export default function Reports() {
   const toast = useToast();
   const { user: usuario } = useAuth();
   const abas = ABAS.filter(([id]) => (id !== 'eventos' || temModulo(usuario, 'eventos')) && (id !== 'funcionarios' || usuario.perfil === 'Administrador'));
-  const [aba, setAba] = useState('vendas');
+  const { state: destino } = useLocation(); // link direto para uma aba (ex.: botao da janela de novidades)
+  const [aba, setAba] = useState((destino && destino.aba) || 'vendas');
+  useEffect(() => { if (destino && destino.aba) setAba(destino.aba); }, [destino]);
   const [locations, setLocations] = useState([]);
   const [users, setUsers] = useState([]);
   const [tipoPeriodo, setTipoPeriodo] = useState('hoje');

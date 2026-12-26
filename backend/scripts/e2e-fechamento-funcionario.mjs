@@ -88,6 +88,11 @@ check('turno sem nenhuma venda aparece para quem abriu', r.turnos.some((t) => t.
 const dir = await api('POST', `/cash-sessions/${S2}/close`, { valor_informado: 0 }, ADM);
 check('admin logado fecha sem senha', dir.s === 200, dir);
 
+console.log('\n# 5. Novidades: so o administrador, lida uma vez');
+check('gerente e operador nao acessam as novidades -> 403', (await api('GET', '/novidades/vista', null, ger.tok)).s === 403 && (await api('GET', '/novidades/vista', null, ana.tok)).s === 403);
+check('admin ainda nao leu', (await api('GET', '/novidades/vista', null, ADM)).j.vista === null);
+check('marca como lida', (await api('POST', '/novidades/vista', { id: 'fechamento-caixa-2026-12' }, ADM)).s === 204 && (await api('GET', '/novidades/vista', null, ADM)).j.vista === 'fechamento-caixa-2026-12');
+
 await db.end();
 console.log(`\n${pass} ok, ${fail} falha(s)`);
 process.exit(fail ? 1 : 0);

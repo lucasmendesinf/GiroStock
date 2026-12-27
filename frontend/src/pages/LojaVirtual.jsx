@@ -10,6 +10,8 @@ import Cupons from './lojavirtual/Cupons.jsx';
 import Pagamentos from './lojavirtual/Pagamentos.jsx';
 import Clientes from './lojavirtual/Clientes.jsx';
 import PedidosSite from './lojavirtual/PedidosSite.jsx';
+import Faturamento from './lojavirtual/Faturamento.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 
 const ABAS = [
   { to: '/loja-virtual/geral', label: 'Visão geral' },
@@ -19,6 +21,7 @@ const ABAS = [
   { to: '/loja-virtual/entrega', label: 'Entrega' },
   { to: '/loja-virtual/cupons', label: 'Cupons' },
   { to: '/loja-virtual/pagamentos', label: 'Pagamentos' },
+  { to: '/loja-virtual/nota-fiscal', label: 'Nota fiscal', soVarejo: true, modulo: 'nota_fiscal' },
   { to: '/loja-virtual/clientes', label: 'Clientes do site' },
 ];
 
@@ -27,6 +30,7 @@ const ABAS = [
 // Pedidos do site; cardapio digital na tela de Pedidos.
 export default function LojaVirtual() {
   const toast = useToast();
+  const { user } = useAuth();
   const { pathname } = useLocation();
   const abasRef = useRef(null);
   const [dados, setDados] = useState(null);
@@ -42,8 +46,8 @@ export default function LojaVirtual() {
     <div className="page">
       <div className="ped-head"><h2>Loja virtual</h2>{dados && <SituacaoLoja dados={dados} />}</div>
       <nav className="mt-abas" ref={abasRef} aria-label="Seções da loja virtual">
-        {ABAS.filter((a) => !a.soVarejo || !dados || dados.config.tipo !== 'cardapio').map((a) => (
-          <NavLink key={a.to} to={a.to}>{a.label}{a.soVarejo && dados && dados.resumo.pedidos_a_despachar > 0 ? <span className="lv-contador">{dados.resumo.pedidos_a_despachar}</span> : null}</NavLink>
+        {ABAS.filter((a) => (!a.soVarejo || !dados || dados.config.tipo !== 'cardapio') && (!a.modulo || (user && user.modulos && user.modulos[a.modulo]))).map((a) => (
+          <NavLink key={a.to} to={a.to}>{a.label}{a.to.endsWith('/pedidos') && dados && dados.resumo.pedidos_a_despachar > 0 ? <span className="lv-contador">{dados.resumo.pedidos_a_despachar}</span> : null}</NavLink>
         ))}
       </nav>
       {!dados ? <p className="muted">Carregando…</p> : (
@@ -56,6 +60,7 @@ export default function LojaVirtual() {
           <Route path="pagamentos" element={<Pagamentos config={dados.config} onMudou={recarregar} />} />
           <Route path="clientes" element={<Clientes />} />
           {dados.config.tipo !== 'cardapio' && <Route path="pedidos" element={<PedidosSite config={dados.config} onMudou={recarregar} />} />}
+          {dados.config.tipo !== 'cardapio' && user && user.modulos && user.modulos.nota_fiscal && <Route path="nota-fiscal" element={<Faturamento />} />}
           <Route path="*" element={<Navigate to="/loja-virtual/geral" replace />} />
         </Routes>
       )}

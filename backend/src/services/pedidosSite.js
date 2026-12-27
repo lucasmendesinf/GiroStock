@@ -70,15 +70,23 @@ const SELECT = `
          o.frete_servico_id, o.frete_servico_nome, o.frete_prazo_dias, o.frete_custo, o.frete_destino, o.frete_volumes, o.me_envio_id, o.me_status, o.me_etiqueta_em,
          a.email AS cliente_email, s.numero AS venda_numero,
          COALESCE((SELECT SUM(oi.subtotal) FROM order_items oi WHERE oi.order_id = o.id), 0) AS subtotal,
-         (SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id) AS qtd_itens
+         (SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id) AS qtd_itens,
+         EXISTS (SELECT 1 FROM notas_fiscais nf WHERE nf.order_id = o.id AND nf.modelo = 55 AND nf.finalidade = 1 AND nf.situacao = 'autorizada') AS faturado
   FROM orders o
   LEFT JOIN lv_contas a ON a.id = o.lv_conta_id
   LEFT JOIN sales s ON s.id = o.sale_id`;
 
+// Nome da etapa na tela: com a NF-e autorizada antes de sair, "Faturado · <etapa>"; enviado do marketplace = "A caminho".
+function nomeDaEtapa(o, sit) {
+  if (sit === 'enviado' && o.origem === 'mercado_livre') return 'A caminho';
+  if (o.faturado && ['a_preparar', 'em_separacao', 'aguardando_envio'].includes(sit)) return `Faturado · ${sit === 'aguardando_envio' ? 'Embalado' : SITUACOES[sit]}`;
+  return SITUACOES[sit];
+}
+
 function resumo(o) {
   const sit = situacao(o);
   return {
-    id: o.id, numero: o.numero, situacao: sit, situacao_nome: SITUACOES[sit], status: o.status, tipo: o.tipo,
+    id: o.id, numero: o.numero, situacao: sit, situacao_nome: nomeDaEtapa(o, sit), faturado: !!o.faturado, status: o.status, tipo: o.tipo,
     cliente_nome: o.cliente_nome, cliente_telefone: o.cliente_telefone, cliente_email: o.cliente_email || null,
     itens: o.qtd_itens, subtotal: n2(o.subtotal), taxa_entrega: n2(o.taxa_entrega), desconto: n2(o.desconto),
     total: n2(Number(o.subtotal) + Number(o.taxa_entrega) - Number(o.desconto)),
@@ -279,13 +287,8 @@ async function avancar(pool, user, id, b = {}) {
   } finally {
     client.release();
   }
-  // Embalado (envio por transportadora) com a NF-e ligada: emite a nota (erro fica na nota, para corrigir e reenviar)
-  if (o.status !== 'pronto' && proxima(o) === 'pronto' && (o.frete_servico_id || o.origem === 'mercado_livre')) {
-    const nfe = ((await pool.query(`SELECT nfe_envio FROM lv_lojas WHERE tenant_id = $1`, [user.tenantId])).rows[0] || {}).nfe_envio;
-    if (nfe) {
-      try { await fiscal.emitirNFeDoPedido(user, o.id); } catch (err) { await registrarFalhaNFe(pool, user, o, err); }
-    }
-  }
+  // NF-e com a NF-e ligada: sai na etapa que a loja escolheu para o canal (Loja virtual › Nota fiscal); erro fica no pedido
+  await require('./faturamento').aoEvento(user, o, proxima(o), (err) => registrarFalhaNFe(pool, user, o, err));
   // Mercado Livre: XML da nota autorizada vai para o Mercado Livre (libera a etiqueta)
   if (o.origem === 'mercado_livre') await require('./mercadoLivreVendas').enviarNota(user.tenantId, o.id).catch(() => {});
   const atual = await detalhe(pool, user.tenantId, id);
@@ -386,4 +389,4 @@ async function cancelarEtiqueta(pool, user, loja, id, motivo) {
   return true;
 }
 
-module.exports = { listar, detalhe, avancar, atualizarRastreio, cancelarTeste, carregar, situacao, comprarEtiqueta, linkEtiqueta, cancelarEtiqueta, SITUACOES, ETIQUETA, FUSO };
+module.exports = { registrarFalhaNFe, listar, detalhe, avancar, atualizarRastreio, cancelarTeste, carregar, situacao, comprarEtiqueta, linkEtiqueta, cancelarEtiqueta, SITUACOES, ETIQUETA, FUSO };

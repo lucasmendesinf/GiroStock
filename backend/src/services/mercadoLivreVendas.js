@@ -101,6 +101,10 @@ async function importar(tenantId, mlPedidoId) {
     client.release();
   }
   await logAudit(db(), { tenantId, usuarioId: null, acao: 'ml_venda_recebida', recurso: 'orders', recursoId: orderId, detalhes: { ml_pedido: String(p.id), total: Number(p.total_amount), tarifa } });
+  // faturar ao entrar (se a loja escolheu assim para o Mercado Livre): a nota sai e o XML vai para o Mercado Livre
+  const novo = await pedidoGiro(tenantId, p.id);
+  const quem = await usuarioDaConta(tenantId);
+  await require('./faturamento').aoEvento(quem, novo, 'entrou', (err) => pedidosSite.registrarFalhaNFe(db(), quem, novo, err)).catch((err) => registrarErro(tenantId, `nota da venda ${p.id}: ${err.message}`));
   return pedidoGiro(tenantId, p.id);
 }
 

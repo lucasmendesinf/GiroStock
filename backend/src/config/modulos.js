@@ -58,8 +58,8 @@ const MODULOS = [
     areas: [],
   },
   {
-    chave: 'nota_fiscal', nome: 'Nota fiscal (NFC-e)', padrao: false, disponivel: true, requer: ['pdv'],
-    descricao: 'Cupom fiscal eletrônico (NFC-e) emitido direto na SEFAZ, sem custo por nota: configuração fiscal por loja (certificado A1, CSC), ambiente de teste, perfis fiscais e "cupom fiscal ou só cupom" no PDV.',
+    chave: 'nota_fiscal', nome: 'Nota fiscal (NFC-e e NF-e)', padrao: false, disponivel: true, requer: [],
+    descricao: 'Nota emitida direto na SEFAZ, sem custo por nota: configuração fiscal por loja (certificado A1, CSC), ambiente de teste e perfis fiscais. No PDV: cupom fiscal (NFC-e). Na loja virtual e no Mercado Livre: NF-e de venda, emitida na etapa que a loja escolher para cada canal. Não precisa do PDV.',
     areas: [],
   },
   {

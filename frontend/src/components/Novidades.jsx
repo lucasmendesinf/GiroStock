@@ -15,6 +15,19 @@ const importaIfood = (user) => temModulo(user, 'delivery_apps') && area(user, 'C
 const montaReceita = (user) => temModulo(user, 'lanchonete') && area(user, 'EditarProdutos');
 const NOVIDADES = [
   {
+    id: 'adicionais-ifood-2026-12',
+    titulo: 'Adicionais do iFood no GiroStock',
+    pode: importaIfood,
+    itens: [
+      ['➕', 'Traga os adicionais dos lanches', 'Em Lojas & PDVs › Cardápio no iFood › aba "Adicionais": os grupos (ex.: "Turbine seu lanche", "Ponto do hambúrguer") vêm com as opções, os preços e o mínimo/máximo de cada um.'],
+      ['🥓', 'Cada adicional gasta do estoque', 'Escolha o insumo de cada adicional (ex.: Bacon extra = 30 g de bacon) — o GiroStock já sugere pelo nome. Quando o adicional sai num pedido do iFood, o insumo é baixado.', (user) => importaIfood(user) && montaReceita(user)],
+      ['⏸️', 'Acabou o insumo, pausa o adicional', 'Se o bacon acabar, o "Bacon extra" é pausado sozinho no iFood e volta quando o bacon voltar ao estoque.'],
+      ['🏷️', 'Código nos adicionais', 'Adicional sem código no iFood recebe um código do GiroStock (ADC-0001…), gravado também no iFood. Só o código muda; o resto do lanche fica igual.'],
+    ],
+    destino: ['/lojas', null],
+    botao: 'Ir para Lojas & PDVs',
+  },
+  {
     id: 'cardapio-ifood-2026-12',
     titulo: 'Cardápio do iFood no GiroStock',
     pode: (user) => importaIfood(user) || montaReceita(user),

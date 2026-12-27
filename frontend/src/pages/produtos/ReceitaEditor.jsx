@@ -1,6 +1,7 @@
 import { forwardRef, useState } from 'react';
 import { Field } from '../../components/ui.jsx';
 import { brl, brlFino, parseNumero, qtd } from '../../utils/format';
+import { sugerirInsumos } from '../../utils/sugerirInsumos';
 
 // Custo dos insumos da receita: soma de (qtd por unidade x custo unitario do insumo).
 export function custoDaReceita(ficha, ingredients) {
@@ -29,8 +30,9 @@ const pillDa = (n) => (n === 0 ? 'err' : n <= 5 ? 'warn' : 'ok');
 
 // Editor da receita (ficha tecnica) de um produto controlado por insumos.
 // ficha = [{ ingredient_id, quantidade_por_unidade (numero) }]
-const ReceitaEditor = forwardRef(function ReceitaEditor({ ficha, setFicha, ingredients, onErro }, ref) {
+const ReceitaEditor = forwardRef(function ReceitaEditor({ ficha, setFicha, ingredients, onErro, descricao }, ref) {
   const [novo, setNovo] = useState({ ingredient_id: '', quantidade: '' });
+  const [sugestao, setSugestao] = useState(null);
   const custo = custoDaReceita(ficha, ingredients);
   const max = podeVenderReceita(ficha, ingredients);
   const livres = ingredients.filter((i) => i.ativo && !ficha.some((f) => f.ingredient_id === i.id));
@@ -99,6 +101,18 @@ const ReceitaEditor = forwardRef(function ReceitaEditor({ ficha, setFicha, ingre
         </div>
       )}
 
+      {descricao && descricao.trim() && !sugestao && (
+        <div className="rs-caixa">
+          <div><b>Montar pela descrição</b><span className="celula-sub">“{descricao.trim().slice(0, 160)}{descricao.trim().length > 160 ? '…' : ''}”</span></div>
+          <button type="button" className="es-btn-ghost" onClick={() => setSugestao(sugerirInsumos(descricao, ingredients, ficha.map((f) => f.ingredient_id)))}>✨ Sugerir insumos</button>
+        </div>
+      )}
+      {sugestao && (
+        <SugestaoInsumos sugestao={sugestao} ingredients={ingredients} ficha={ficha}
+          onCancelar={() => setSugestao(null)}
+          onAdicionar={(itens) => { setFicha([...ficha, ...itens.filter((i) => !ficha.some((f) => f.ingredient_id === i.ingredient_id))]); setSugestao(null); }} />
+      )}
+
       <div className="es-linha-receita">
         <Field label="Adicionar insumo">
           <select value={novo.ingredient_id} onChange={(e) => setNovo({ ...novo, ingredient_id: e.target.value })}>
@@ -116,5 +130,63 @@ const ReceitaEditor = forwardRef(function ReceitaEditor({ ficha, setFicha, ingre
     </div>
   );
 });
+
+// Revisao da sugestao: a pessoa confere o insumo, informa a quantidade e escolhe o que entra na receita.
+function SugestaoInsumos({ sugestao, ingredients, ficha, onCancelar, onAdicionar }) {
+  const [linhas, setLinhas] = useState(() => sugestao.sugestoes.map((s) => ({ ...s, marcado: true, texto: s.quantidade ? String(s.quantidade).replace('.', ',') : '' })));
+  const [erro, setErro] = useState('');
+  const mudar = (k, m) => setLinhas((ls) => ls.map((l, i) => (i === k ? { ...l, ...m } : l)));
+  const ativos = ingredients.filter((i) => i.ativo !== false);
+  const marcadas = linhas.filter((l) => l.marcado);
+  function adicionar() {
+    const faltaQtd = marcadas.filter((l) => !(parseNumero(l.texto) > 0));
+    if (faltaQtd.length) { setErro(`Informe a quantidade de: ${faltaQtd.map((l) => (ingredients.find((i) => i.id === l.ingredient_id) || {}).nome).join(', ')}.`); return; }
+    const ids = marcadas.map((l) => l.ingredient_id);
+    if (new Set(ids).size !== ids.length) { setErro('O mesmo insumo foi escolhido duas vezes.'); return; }
+    onAdicionar(marcadas.map((l) => ({ ingredient_id: l.ingredient_id, quantidade_por_unidade: parseNumero(l.texto) })));
+  }
+  return (
+    <div className="rs-caixa rs-aberta">
+      <b>Insumos sugeridos pela descrição</b>
+      {linhas.length === 0 ? <p className="muted" style={{ margin: 0 }}>Não achei nenhum insumo cadastrado na descrição. Adicione os insumos abaixo.</p> : (
+        <div className="tabela-wrap">
+          <table className="compacta">
+            <thead><tr><th style={{ width: 32 }} /><th>Na descrição</th><th>Insumo</th><th className="num">Qtd por unidade</th></tr></thead>
+            <tbody>
+              {linhas.map((l, k) => {
+                const ing = ingredients.find((i) => i.id === l.ingredient_id) || {};
+                const porPeso = String(ing.unidade || '').toUpperCase() !== 'UN';
+                return (
+                  <tr key={k} className={l.marcado ? '' : 'rs-desmarcada'}>
+                    <td><input type="checkbox" aria-label={`Usar ${ing.nome}`} checked={l.marcado} onChange={(e) => mudar(k, { marcado: e.target.checked })} /></td>
+                    <td>“{l.trecho}”</td>
+                    <td>
+                      <select aria-label={`Insumo para ${l.trecho}`} value={l.ingredient_id} onChange={(e) => mudar(k, { ingredient_id: e.target.value })}>
+                        {ativos.filter((i) => i.id === l.ingredient_id || !ficha.some((f) => f.ingredient_id === i.id)).map((i) => <option key={i.id} value={i.id}>{i.nome} ({i.unidade})</option>)}
+                      </select>
+                    </td>
+                    <td className="num">
+                      <input className="es-min" inputMode="decimal" placeholder={porPeso ? 'informe' : '1'} aria-label={`Quantidade de ${ing.nome}`} value={l.texto}
+                        onChange={(e) => { mudar(k, { texto: e.target.value }); setErro(''); }} /> {ing.unidade}
+                      {porPeso && l.vezes > 1 && !l.quantidade && <div className="celula-sub">{l.vezes} porções: informe o total em {ing.unidade}</div>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {sugestao.semInsumo.length > 0 && (
+        <p className="form-hint" style={{ margin: 0 }}>Sem insumo cadastrado para: <b>{sugestao.semInsumo.join(', ')}</b>. Cadastre na aba <b>Insumos</b> se quiser controlar, ou ignore.</p>
+      )}
+      {erro && <div className="es-erro">{erro}</div>}
+      <div className="modal-actions" style={{ marginTop: 0 }}>
+        <button type="button" onClick={onCancelar}>Cancelar</button>
+        <button type="button" disabled={marcadas.length === 0} onClick={adicionar}>Adicionar {marcadas.length} à receita</button>
+      </div>
+    </div>
+  );
+}
 
 export default ReceitaEditor;

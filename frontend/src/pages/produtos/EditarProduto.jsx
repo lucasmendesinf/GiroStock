@@ -268,7 +268,7 @@ export default function EditarProduto({ productId, categories, suppliers, ingred
           </label>
         )}
 
-        {usaReceita && <ReceitaEditor ref={receitaRef} ficha={ficha} setFicha={setFicha} ingredients={ingredients} onErro={setErro} />}
+        {usaReceita && <ReceitaEditor ref={receitaRef} ficha={ficha} setFicha={setFicha} ingredients={ingredients} onErro={setErro} descricao={form.descricao} />}
         {usaCombo && <ComboEditor itens={comboItens} setItens={setComboItens} produtos={products} proprioId={p.id} locais={locations} insumos={ingredients} />}
         {usaCombo && <PrecoCombo custoCent={Math.round(custo * 100)} avulsoCent={avulsoDoComboCent(comboItens, products)} estado={pcb} setEstado={setPcbEdit}
           vendaTexto={form.preco_venda} setVendaTexto={(t) => setForm((f) => ({ ...f, preco_venda: t }))} />}

@@ -2271,3 +2271,11 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .ifood-imp-acao select { width: 100%; min-width: 0; }
 .ifood-card-tabela .celula-sub { display: block; }
 .ifood-imp-resultado { display: flex; flex-direction: column; gap: 6px; }
+.rs-caixa { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 12px 14px; border: 1px dashed var(--gold, #d4af37); border-radius: 12px; }
+.rs-caixa > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 260px; }
+.rs-aberta { flex-direction: column; align-items: stretch; border-style: solid; }
+.rs-aberta select { min-width: 180px; }
+.rs-desmarcada { opacity: .45; }
+.rs-aberta .tabela-wrap { max-height: none; overflow: visible; }
+.rs-aberta td { vertical-align: middle; }
+.rs-aberta input.es-min { width: 90px; display: inline-block; }

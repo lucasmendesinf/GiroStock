@@ -191,7 +191,7 @@ export default function FormProduto({ categories, suppliers, ingredients, produc
           <input type="checkbox" checked={combo} onChange={(e) => { setCombo(e.target.checked); if (e.target.checked) setComposto(false); else if (codigoAuto) { setForm((f) => ({ ...f, barcode: '' })); setCodigoAuto(false); } }} /> Combo (feito de outros produtos, ex.: lanche + batata + bebida)
         </label>
 
-        {composto && <ReceitaEditor ficha={ficha} setFicha={setFicha} ingredients={ingredients} onErro={setErro} />}
+        {composto && <ReceitaEditor ficha={ficha} setFicha={setFicha} ingredients={ingredients} onErro={setErro} descricao={form.descricao} />}
         {combo && <ComboEditor itens={comboItens} setItens={setComboItens} produtos={products} locais={locations} insumos={ingredients} />}
         {combo && <PrecoCombo custoCent={Math.round(custo * 100)} avulsoCent={avulsoDoComboCent(comboItens, products)} estado={pcb} setEstado={setPcbEdit}
           vendaTexto={form.preco_venda} setVendaTexto={(t) => setForm((f) => ({ ...f, preco_venda: t }))} />}

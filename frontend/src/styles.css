@@ -2295,3 +2295,9 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .rs-aberta .tabela-wrap { max-height: none; overflow: visible; }
 .rs-aberta td { vertical-align: middle; }
 .rs-aberta input.es-min { width: 90px; display: inline-block; }
+
+/* Loja virtual › Nota fiscal: regra de faturamento por canal */
+.fat-canal { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); }
+.fat-canal-nome { flex: 1; min-width: 0; }
+.fat-canal select { width: 280px; max-width: 100%; }
+@media (max-width: 640px) { .fat-canal { flex-direction: column; align-items: stretch; } .fat-canal select { width: 100%; } }

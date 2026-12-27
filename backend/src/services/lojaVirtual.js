@@ -921,6 +921,15 @@ async function aplicarPagamentoMp(loja, pagamentoId, dadosMp) {
   }
   // loja online: e-mail "pagamento aprovado" ao cliente (so na primeira aprovacao)
   if (aprovadoAgora) emailsPedido.avisar(aprovadoAgora, 'aprovado');
+  // faturar ao entrar (se a loja escolheu assim para o site): a NF-e sai quando o pagamento e aprovado
+  if (aprovadoAgora) {
+    (async () => {
+      const quem = await require('../integracoes/comum').usuarioSistema(loja.tenant_id);
+      const ped = (await pool.query(`SELECT * FROM orders WHERE id = $1`, [aprovadoAgora])).rows[0];
+      const ps = require('./pedidosSite');
+      await require('./faturamento').aoEvento(quem, ped, 'entrou', (err) => ps.registrarFalhaNFe(pool, quem, ped, err));
+    })().catch((err) => console.error('loja virtual: nota ao aprovar o pagamento', err.message));
+  }
   if (estornar) {
     try {
       await mp.estornar(tokenMp(loja), estornar.provedor_id, `estorno-${estornar.id}`);

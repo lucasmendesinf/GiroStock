@@ -915,6 +915,28 @@ router.get('/loja-virtual/envio/servicos', async (req, res) => {
   }
 });
 // Regras do envio: ligar, servicos, remetente, prazo extra, acrescimo, frete gratis, declaracao de conteudo, embalagem padrao.
+// ---------- nota fiscal dos pedidos: NF-e ligada e QUANDO faturar em cada canal (site, Mercado Livre...) ----------
+const faturamento = require('../services/faturamento');
+router.get('/loja-virtual/faturamento', async (req, res) => {
+  res.json(await faturamento.listar(req.user));
+});
+router.put('/loja-virtual/faturamento/nfe', async (req, res) => {
+  const t = req.user.tenantId;
+  const l = await lojaDaEmpresa(pool, t);
+  const ligar = !!(req.body || {}).ligada;
+  if (ligar && !l.nfe_envio) {
+    if (!l.location_id) throw new HttpError(422, 'escolha o estabelecimento da loja (Visão geral) antes de ligar a NF-e');
+    const falta = fiscal.pendenciasNFe(await fiscal.configDaLoja(pool, t, l.location_id));
+    if (falta.length) throw new HttpError(422, `para emitir NF-e: ${falta.join('; ')} (Nota fiscal)`);
+  }
+  await pool.query(`UPDATE lv_lojas SET nfe_envio = $2, atualizado_em = now() WHERE id = $1`, [l.id, ligar]);
+  await logAudit(pool, { tenantId: t, usuarioId: req.user.id, acao: 'loja_nfe_envio', recurso: 'lv_lojas', recursoId: l.id, detalhes: { ligada: ligar } });
+  res.json(await faturamento.listar(req.user));
+});
+router.put('/loja-virtual/faturamento/:canal', async (req, res) => {
+  res.json(await faturamento.salvar(req.user, String(req.params.canal), String((req.body || {}).quando || '')));
+});
+
 router.put('/loja-virtual/envio', async (req, res) => {
   const t = req.user.tenantId;
   const l = await lojaDaEmpresa(pool, t);

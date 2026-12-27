@@ -197,6 +197,30 @@ async function atender(metodo, endereco, headers = {}, corpo = {}) {
       if (itensSim.has(mer)) itensSim.set(mer, new Map());
       return responder(200, { ok: true });
     }
+    // controle de teste: cardapio montado a mao no portal do iFood (itens com ou sem codigo PDV, com fotos e complementos)
+    if (c === '/_sim/cardapio/montar' && metodo === 'POST') {
+      const mer = b.merchantId;
+      categoriasSim.set(mer, []);
+      itensSim.set(mer, new Map());
+      for (const cat of b.categorias || []) {
+        const nova = { id: id(), name: cat.name, status: 'AVAILABLE', template: 'DEFAULT' };
+        categoriasSim.get(mer).push(nova);
+        for (const i of cat.itens || []) {
+          const itemId = i.id || id();
+          itensSim.get(mer).set(i.externalCode || `__id:${itemId}`, {
+            itemId, productId: id(), nome: i.name, descricao: i.description || '', preco: Number(i.price), status: i.status || 'AVAILABLE', categoryId: nova.id,
+            imagePath: i.imagePath, imagem: !!i.imagePath, optionGroups: i.optionGroups || [], options: i.options || [],
+          });
+        }
+      }
+      return responder(200, { ok: true, categorias: categoriasSim.get(mer) });
+    }
+    // fotos do cardapio (IFOOD_IMAGENS_URL aponta para ca nos testes): .png devolve uma imagem, o resto 404
+    if (c.startsWith('/_sim/imagens/') && metodo === 'GET') {
+      if (!c.endsWith('.png')) return responder(404, { error: { message: 'sem foto' } });
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+      return { status: 200, binario: png, tipo: 'image/png' };
+    }
     if (c === '/_sim/cardapio') return responder(200, Object.fromEntries([...itensSim].map(([mm, mapa]) => [mm, { categorias: categoriasSim.get(mm) || [], itens: Object.fromEntries(mapa) }])));
     if (c === '/_sim/catalogo') return responder(200, Object.fromEntries([...catalogo].map(([m, mapa]) => [m, Object.fromEntries(mapa)])));
     let m = c.match(/^\/_sim\/pedidos\/([^/]+)\/(cancelar-cliente|disputa|concluir|repetir)$/);
@@ -393,7 +417,10 @@ async function atender(metodo, endereco, headers = {}, corpo = {}) {
       if (m[2] === 'catalogs' && metodo === 'GET') return responder(200, [{ catalogId: `cat-${mer}`, context: ['DEFAULT'], status: 'AVAILABLE' }]);
       if (m[2] === 'categories' && metodo === 'GET') {
         const comItens = url.searchParams.get('include_items') === 'true';
-        return responder(200, categoriasSim.get(mer).map((cat) => (comItens ? { ...cat, items: [...itensSim.get(mer)].filter(([, i]) => i.categoryId === cat.id).map(([codigo, i]) => ({ id: i.itemId, externalCode: codigo, productId: i.productId, status: i.status, price: { value: i.preco } })) } : cat)));
+        return responder(200, categoriasSim.get(mer).map((cat) => (comItens ? { ...cat, items: [...itensSim.get(mer)].filter(([, i]) => i.categoryId === cat.id).map(([codigo, i]) => ({
+          id: i.itemId, externalCode: codigo.startsWith('__id:') ? undefined : codigo, productId: i.productId, status: i.status, price: { value: i.preco },
+          name: i.nome, description: i.descricao || '', imagePath: i.imagePath || undefined,
+        })) } : cat)));
       }
       if (m[2] === 'categories' && metodo === 'POST') {
         if (!b.name || b.template !== 'DEFAULT') return responder(400, { error: { message: 'name e template obrigatórios' } });
@@ -412,7 +439,14 @@ async function atender(metodo, endereco, headers = {}, corpo = {}) {
         if (!categoriasSim.get(mer).some((x) => x.id === it.categoryId)) return responder(400, { error: { message: 'categoria inexistente' } });
         const dono = itensSim.get(mer).get(it.externalCode);
         if (dono && dono.itemId !== it.id) return responder(409, { error: { message: 'externalCode já usado por outro item' } });
-        itensSim.get(mer).set(it.externalCode, { itemId: it.id, productId: prod.id, nome: prod.name, preco: Number(it.price.value), status: it.status, categoryId: it.categoryId, imagem: !!prod.image });
+        // mesmo item com outro codigo (ou sem codigo, montado no portal): sai da chave antiga
+        let antes = null;
+        for (const [k, x] of itensSim.get(mer)) if (x.itemId === it.id && k !== it.externalCode) { antes = x; itensSim.get(mer).delete(k); }
+        antes = antes || dono || {};
+        itensSim.get(mer).set(it.externalCode, {
+          itemId: it.id, productId: prod.id, nome: prod.name, descricao: prod.description || '', preco: Number(it.price.value), status: it.status, categoryId: it.categoryId,
+          imagem: !!prod.image || !!antes.imagem, imagePath: antes.imagePath, optionGroups: b.optionGroups, options: b.options,
+        });
         acoes.push({ acao: 'cardapio_item', codigo: it.externalCode, em: new Date().toISOString() });
         return responder(200, { ok: true });
       }
@@ -422,6 +456,19 @@ async function atender(metodo, endereco, headers = {}, corpo = {}) {
         acoes.push({ acao: 'precos', corpo: b, em: new Date().toISOString() });
         return responder(202, { batchId: id() });
       }
+    }
+    m = c.match(/^\/catalog\/v2\.0\/merchants\/([^/]+)\/items\/([^/]+)\/flat$/);
+    if (m && metodo === 'GET') {
+      const mapa = itensSim.get(m[1]) || new Map();
+      const achado = [...mapa].find(([, x]) => x.itemId === m[2]);
+      if (!achado) return responder(404, { error: { message: 'item não encontrado' } });
+      const [codigo, x] = achado;
+      const ext = codigo.startsWith('__id:') ? undefined : codigo;
+      return responder(200, {
+        item: { id: x.itemId, type: 'DEFAULT', categoryId: x.categoryId, status: x.status, price: { value: x.preco }, externalCode: ext },
+        products: [{ id: x.productId, name: x.nome, description: x.descricao || '', externalCode: ext, imagePath: x.imagePath }],
+        optionGroups: x.optionGroups || [], options: x.options || [],
+      });
     }
     // ---------- cardapio: status por codigo PDV ----------
     m = c.match(/^\/catalog\/v2\.0\/merchants\/([^/]+)\/products\/status$/);

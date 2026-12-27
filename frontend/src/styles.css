@@ -2266,3 +2266,8 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .rel-horario { align-items: flex-end; }
 .rel-horario-dica { flex: 1 1 240px; margin: 0 0 10px; }
 .novidades-anterior { margin: 14px 0 6px; padding-top: 12px; border-top: 1px solid var(--line); font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
+.ifood-imp-atalhos { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: .85rem; }
+.ifood-imp-acao { display: flex; flex-direction: column; gap: 6px; }
+.ifood-imp-acao select { width: 100%; min-width: 0; }
+.ifood-card-tabela .celula-sub { display: block; }
+.ifood-imp-resultado { display: flex; flex-direction: column; gap: 6px; }

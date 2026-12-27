@@ -37,6 +37,7 @@ function lerCorpo(req) {
 
 http.createServer(async (req, res) => {
   const r = await sim.atender(req.method, req.url, req.headers, await lerCorpo(req));
+  if (r.binario) { res.writeHead(r.status, { 'content-type': r.tipo }); return res.end(r.binario); }
   res.writeHead(r.status, { 'content-type': 'application/json' });
   res.end(r.corpo === null || r.corpo === undefined ? '' : JSON.stringify(r.corpo));
 }).listen(PORTA, () => console.log(`Simulador do iFood em ${BASE} (lojas: ${LOJAS.map((l) => l.id).join(', ')})`));

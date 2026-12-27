@@ -63,7 +63,8 @@
     "test:e2e:mercado-livre": "node scripts/e2e-mercado-livre.mjs",
     "test:e2e:status-loja": "node scripts/e2e-status-loja.mjs",
     "test:e2e:master-dominios": "node scripts/e2e-master-dominios.mjs",
-    "test:e2e:teste-integracoes": "node scripts/e2e-teste-integracoes.mjs"
+    "test:e2e:teste-integracoes": "node scripts/e2e-teste-integracoes.mjs",
+    "test:e2e:ifood-importar": "node scripts/e2e-ifood-importar.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

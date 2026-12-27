@@ -13,6 +13,7 @@ const { reservadosDaLoja } = require('../../utils/reservas');
 const { unidadesDisponiveis } = require('../../services/consumo');
 const crypto = require('crypto');
 const precos = require('../../services/precos');
+const importacao = require('./importarCardapio');
 
 const { db, integracao, registrarErro, importar, cancelarLocal, pedidoExternoDoPedido, pedidoExterno, vincular, trocarAmbiente } = comum;
 const PLATAFORMA = 'ifood';
@@ -340,10 +341,21 @@ async function enviarCardapio(user, integ, ids = null) {
         const img = (await db().query(`SELECT dados FROM lv_imagens WHERE id = $1`, [p.imagem_id])).rows[0];
         if (img && img.dados.length <= 5 * 1024 * 1024) { produto.image = `data:${p.imagem_mime};base64,${img.dados.toString('base64')}`; imagemEnviada = p.imagem_id; }
       }
-      await api.salvarItem(token, integ.merchant_id, {
-        item: { id: itemId, type: 'DEFAULT', categoryId: catId, status, price: { value: Number(preco.toFixed(2)) }, externalCode: codigo },
-        products: [produto], optionGroups: [], options: [],
-      });
+      const item = { id: itemId, type: 'DEFAULT', categoryId: catId, status, price: { value: Number(preco.toFixed(2)) }, externalCode: codigo };
+      // Item que ja existe no iFood (montado no portal ou importado): o PUT substitui o item inteiro, entao parte do que
+      // esta la e troca so nome, descricao, foto, preco, status e codigo; os complementos (grupos e opcoes) ficam.
+      const atual = noIfood || (ja && ja.enviado_em) ? await api.itemCompleto(token, integ.merchant_id, itemId) : null;
+      if (atual) {
+        const prods = Array.isArray(atual.products) && atual.products.length ? atual.products : [{ id: prodId }];
+        const alvo = prods.find((x) => x.id === prodId) ? prodId : prods[0].id;
+        await api.salvarItem(token, integ.merchant_id, {
+          item: { ...atual.item, ...item, price: { ...(atual.item.price || {}), value: item.price.value } },
+          products: prods.map((x) => (x.id === alvo ? { ...x, ...produto, id: alvo } : x)),
+          optionGroups: Array.isArray(atual.optionGroups) ? atual.optionGroups : [], options: Array.isArray(atual.options) ? atual.options : [],
+        });
+      } else {
+        await api.salvarItem(token, integ.merchant_id, { item, products: [produto], optionGroups: [], options: [] });
+      }
       await db().query(
         `INSERT INTO ifood_cardapio (integracao_id, product_id, item_id, produto_ifood_id, codigo, categoria_ifood_id, preco, status, imagem_enviada, enviado_em, erro)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), NULL)
@@ -372,6 +384,10 @@ async function enviarCardapio(user, integ, ids = null) {
   await logAudit(db(), { tenantId: integ.tenant_id, usuarioId: user ? user.id : null, acao: 'ifood_enviar_cardapio', recurso: 'integracoes_delivery', recursoId: integ.id, detalhes: { enviados: resultado.filter((r) => r.ok).length, erros: resultado.filter((r) => !r.ok).length } });
   return { enviados: resultado.filter((r) => r.ok).length, erros: resultado.filter((r) => !r.ok).length, itens: resultado };
 }
+
+// Importar o cardapio montado no iFood (ver importarCardapio.js)
+const previaImportacao = (integ) => importacao.previa(integ, tokenDa);
+const importarCardapio = (user, integ, escolhas) => importacao.importar(user, integ, tokenDa, escolhas);
 
 // Lista para a tela: produtos do GiroStock (com codigo, preco da loja) e o que esta no iFood.
 async function listaCardapio(integ) {
@@ -507,4 +523,5 @@ module.exports = {
   iniciarConexao, trocarAmbiente, concluirConexao, escolherLoja, desconectar, sincronizar, cicloGeral, iniciarPolling, integracao,
   aoMudarStatus, pedidoExternoDoPedido, pedidoExterno, aceitar, motivos, solicitarCancelamento, responderDisputa, vincular,
   importar, produtosDosItens, PLATAFORMA, atualizarDisponibilidade, listaDisponibilidade, enviarCardapio, listaCardapio, atualizarPrecos,
+  previaImportacao, importarCardapio,
 };

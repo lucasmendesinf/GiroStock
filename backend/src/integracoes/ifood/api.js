@@ -16,6 +16,26 @@ const guardadas = require('../../services/credenciaisDelivery');
 // Modo teste: o iFood e simulado dentro do servidor (integracoes/testeSimulado.js), sem credenciais e sem rede.
 const base = () => (process.env.IFOOD_API_URL || 'https://merchant-api.ifood.com.br').replace(/\/+$/, '');
 const AMBIENTES = ['producao', 'teste'];
+// Fotos do cardapio do iFood: o item traz so o caminho (imagePath). IFOOD_IMAGENS_URL troca o endereco (simulador).
+// Com IFOOD_API_URL apontando para o simulador, as fotos tambem vem dele.
+const baseImagens = () => (process.env.IFOOD_IMAGENS_URL || (process.env.IFOOD_API_URL ? `${base()}/_sim/imagens` : 'https://static-images.ifood.com.br/image/upload/t_high/pratos')).replace(/\/+$/, '');
+// Baixa a foto de um item (so jpg/png ate 5 MB; caminho relativo, nunca outro endereco). Falhou: null.
+async function baixarImagem(caminho) {
+  const c = String(caminho || '').replace(/^\/+/, '');
+  if (!c || /:\/\/|\.\.|[\s?#\\]/.test(c) || c.length > 300) return null;
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 10000);
+    const r = await fetch(`${baseImagens()}/${c}`, { signal: ctrl.signal }).finally(() => clearTimeout(t));
+    const mime = String(r.headers.get('content-type') || '').split(';')[0].trim();
+    if (!r.ok || !['image/jpeg', 'image/png'].includes(mime)) return null;
+    const dados = Buffer.from(await r.arrayBuffer());
+    if (dados.length === 0 || dados.length > 5 * 1024 * 1024) return null;
+    return { mime, dados };
+  } catch {
+    return null;
+  }
+}
 function credenciais(ambiente = 'producao') {
   if (teste.ativo()) return { clientId: 'teste', clientSecret: 'teste' };
   const c = guardadas.obter('ifood', ambiente);
@@ -44,6 +64,8 @@ const CAMINHOS = {
   catalogos: (m) => `/catalog/v2.0/merchants/${encodeURIComponent(m)}/catalogs`,
   categorias: (m) => `/catalog/v2.0/merchants/${encodeURIComponent(m)}/categories`,
   itens: (m) => `/catalog/v2.0/merchants/${encodeURIComponent(m)}/items`,
+  // item completo (item, produtos, grupos de complementos e opcoes): A CONFIRMAR NA HOMOLOGACAO
+  itemCompleto: (m, id) => `/catalog/v2.0/merchants/${encodeURIComponent(m)}/items/${encodeURIComponent(id)}/flat`,
   precos: (m) => `/catalog/v2.0/merchants/${encodeURIComponent(m)}/products/price`,
   // Shipping (Entrega Facil / Sob Demanda): pedido de outro canal + entregador iFood
   entregaCotacao: (m) => `/shipping/v1.0/merchants/${encodeURIComponent(m)}/deliveryAvailabilities`,
@@ -171,12 +193,28 @@ async function categorias(token, merchantId) {
     itens: (Array.isArray(c.items) ? c.items : []).map((i) => ({
       id: i.id, codigo: i.externalCode ? String(i.externalCode).toUpperCase() : null,
       produtoId: i.productId || (i.product && i.product.id) || (Array.isArray(i.products) && i.products[0] ? i.products[0].id : null),
+      // para importar o cardapio montado no portal (nome/descricao podem vir no item ou no produto dele)
+      nome: i.name || (i.product && i.product.name) || (Array.isArray(i.products) && i.products[0] ? i.products[0].name : null) || null,
+      descricao: i.description || (i.product && i.product.description) || (Array.isArray(i.products) && i.products[0] ? i.products[0].description : null) || '',
+      preco: Number((i.price && i.price.value) ?? i.price ?? 0) || 0,
+      imagem: i.imagePath || (i.product && i.product.imagePath) || (Array.isArray(i.products) && i.products[0] ? i.products[0].imagePath : null) || null,
+      status: i.status || null,
     })),
   }));
 }
 async function criarCategoria(token, merchantId, nome) {
   const r = await chamar('POST', CAMINHOS.categorias(merchantId), { token, json: { name: nome, status: 'AVAILABLE', template: 'DEFAULT' } });
   return r.corpo; // { id, name, status, template }
+}
+// Item como esta no iFood ({ item, products, optionGroups, options }); nao existe mais: null.
+async function itemCompleto(token, merchantId, itemId) {
+  try {
+    const r = await chamar('GET', CAMINHOS.itemCompleto(merchantId, itemId), { token });
+    return r.corpo && r.corpo.item ? r.corpo : null;
+  } catch (err) {
+    if (err instanceof ErroPlataforma && err.status === 404) return null;
+    throw err;
+  }
 }
 // Cria ou substitui o item inteiro (idempotente pelos ids). corpo = { item, products, optionGroups, options }
 async function salvarItem(token, merchantId, corpo) {
@@ -239,7 +277,7 @@ async function removerInterrupcao(token, merchantId, id) {
 module.exports = {
   statusDaLoja, interrupcoes, criarInterrupcao, removerInterrupcao,
   cotarEntrega, criarEntrega, motivosCancelarEntrega, cancelarEntrega, rastrearEntrega,
-  alterarDisponibilidade, catalogos, categorias, criarCategoria, salvarItem, alterarPrecos,
+  baixarImagem, itemCompleto, alterarDisponibilidade, catalogos, categorias, criarCategoria, salvarItem, alterarPrecos,
   AMBIENTES, configurado, centralizado, tokenDoApp, gerarCodigoVinculo, tokenPorCodigo, renovarToken, lojas, eventos, confirmarRecebimento, pedido,
   confirmar, iniciarPreparo, prontoParaRetirada, despachar, motivosCancelamento, solicitarCancelamento, responderDisputa, CAMINHOS,
 };

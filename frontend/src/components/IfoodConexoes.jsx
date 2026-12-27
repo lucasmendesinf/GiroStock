@@ -216,17 +216,134 @@ const brl = (v) => (v === null || v === undefined ? '—' : Number(v).toLocaleSt
 // preco da loja, categoria, foto, com o codigo do produto como codigo PDV) e aba "Disponibilidade" (pausa o que
 // acabou e reativa o que voltou, sozinho a cada 30 s).
 function CardapioModal({ integ, loja, onClose }) {
-  const [aba, setAba] = useState('produtos');
+  const [aba, setAba] = useState(integ.cardapio_enviado_em ? 'produtos' : 'importar');
   return (
-    <Modal titulo={`Cardápio no iFood · ${loja.nome}`} subtitulo="Envie seus produtos para o iFood. Depois, preço e disponibilidade são atualizados sozinhos." onClose={onClose} largura="larga">
+    <Modal titulo={`Cardápio no iFood · ${loja.nome}`} subtitulo="Traga o cardápio que já está no iFood ou envie seus produtos. Depois, preço e disponibilidade são atualizados sozinhos." onClose={onClose} largura="larga">
       <div className="form-stack">
         <div className="segmentado" role="tablist">
+          <button type="button" role="tab" aria-selected={aba === 'importar'} className={aba === 'importar' ? 'ativo' : ''} onClick={() => setAba('importar')}>Trazer do iFood</button>
           <button type="button" role="tab" aria-selected={aba === 'produtos'} className={aba === 'produtos' ? 'ativo' : ''} onClick={() => setAba('produtos')}>Produtos</button>
           <button type="button" role="tab" aria-selected={aba === 'disponibilidade'} className={aba === 'disponibilidade' ? 'ativo' : ''} onClick={() => setAba('disponibilidade')}>Disponibilidade</button>
         </div>
-        {aba === 'produtos' ? <EnviarProdutos integ={integ} onClose={onClose} /> : <Disponibilidade integ={integ} onClose={onClose} />}
+        {aba === 'importar' && <ImportarDoIfood integ={integ} onClose={onClose} onPronto={() => setAba('produtos')} />}
+        {aba === 'produtos' && <EnviarProdutos integ={integ} onClose={onClose} />}
+        {aba === 'disponibilidade' && <Disponibilidade integ={integ} onClose={onClose} />}
       </div>
     </Modal>
+  );
+}
+
+// Trazer do iFood: le o cardapio montado no portal e, para cada item, cria o produto no GiroStock, liga a um produto
+// que ja existe ou ignora. Depois disso o item fica ligado (pedidos entram sozinhos; envios atualizam o mesmo item).
+const ROTULO_IMPORTAR = { novo: ['', 'Novo'], parecido: ['warn', 'Parecido'], ja_ligado: ['ok', 'Já ligado'] };
+function ImportarDoIfood({ integ, onClose, onPronto }) {
+  const toast = useToast();
+  const [dados, setDados] = useState(null);
+  const [escolhas, setEscolhas] = useState({});
+  const [busca, setBusca] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const [resultado, setResultado] = useState(null);
+  const carregar = useCallback(() => api.get(`/integracoes/${integ.id}/cardapio/importar`).then((r) => {
+    setDados(r);
+    // ja ligado: nao precisa refazer (fica "ignorar"); o resto segue a sugestao
+    setEscolhas(Object.fromEntries(r.itens.map((i) => [i.item_id, { acao: i.situacao === 'ja_ligado' ? 'ignorar' : i.sugestao, product_id: i.produto ? i.produto.id : '' }])));
+  }).catch((err) => { toast.erro(err); setDados({ itens: [], produtos: [], categorias: [] }); }), [integ, toast]);
+  useEffect(() => { carregar(); }, [carregar]);
+
+  const termo = busca.trim().toLowerCase();
+  const visiveis = (dados ? dados.itens : []).filter((i) => !termo || i.nome.toLowerCase().includes(termo) || (i.categoria || '').toLowerCase().includes(termo) || (i.codigo || '').toLowerCase().includes(termo));
+  const mudar = (id, m) => setEscolhas((e) => ({ ...e, [id]: { ...e[id], ...m } }));
+  const lista = Object.entries(escolhas).filter(([, e]) => e.acao !== 'ignorar');
+  const criar = lista.filter(([, e]) => e.acao === 'criar').length;
+  const ligar = lista.filter(([, e]) => e.acao === 'ligar').length;
+  const semProduto = lista.some(([, e]) => e.acao === 'ligar' && !e.product_id);
+  function todos(acao) {
+    setEscolhas((e) => Object.fromEntries(Object.entries(e).map(([id, x]) => {
+      const it = dados.itens.find((i) => i.item_id === id);
+      if (it.situacao === 'ja_ligado') return [id, x];
+      return [id, { ...x, acao: acao === 'sugestao' ? it.sugestao : acao }];
+    })));
+  }
+  async function importar() {
+    setEnviando(true);
+    try {
+      const r = await api.post(`/integracoes/${integ.id}/cardapio/importar`, { itens: lista.map(([item_id, e]) => ({ item_id, acao: e.acao, product_id: e.acao === 'ligar' ? e.product_id : undefined })) });
+      setResultado(r);
+      if (r.erros) toast.erro(`${r.criados + r.ligados} importado(s), ${r.erros} com problema`);
+      else toast.sucesso(`${r.criados} criado(s) e ${r.ligados} ligado(s)`);
+      carregar();
+    } catch (err) { toast.erro(err); } finally { setEnviando(false); }
+  }
+
+  return (
+    <>
+      <p className="form-hint" style={{ margin: 0 }}>
+        Traz o cardápio que já está montado no iFood. Para cada item escolha: <b>Criar no GiroStock</b> (com nome, categoria, preço, descrição, foto e código PDV),
+        <b> Ligar</b> a um produto que você já tem ou <b>Ignorar</b>. Depois disso o item fica <b>ligado</b>: os pedidos entram sozinhos e você passa a cuidar do produto
+        pelo GiroStock — preço, foto e descrição atualizam o mesmo item no iFood, sem duplicar. Complementos (adicionais) não são importados ainda, mas continuam no iFood.
+      </p>
+      {resultado && (
+        <div className="ped-nota ifood-imp-resultado">
+          <b>{resultado.criados} criado(s), {resultado.ligados} ligado(s){resultado.erros ? `, ${resultado.erros} com problema` : ''}.</b>
+          {resultado.criados > 0 && <div>Os produtos criados entram com <b>“Vender no iFood” desligado</b> e <b>custo de R$ 0,01</b>. Em Produtos, preencha o custo e a ficha técnica (ou o estoque) e depois ligue “Vender no iFood” — sem isso o GiroStock pausaria o lanche no iFood por falta de estoque.</div>}
+          {resultado.itens.filter((x) => !x.ok).map((x) => <div key={x.item_id} style={{ color: 'var(--err)' }}><b>{x.nome || 'Item'}</b>: {x.erro}</div>)}
+          <div><button type="button" className="btn-link" onClick={onPronto}>Ver na aba Produtos</button></div>
+        </div>
+      )}
+      {dados === null ? <p className="muted">Lendo o cardápio do iFood…</p> : dados.itens.length === 0 ? <p className="muted">Nenhum item no cardápio do iFood desta loja.</p> : (
+        <>
+          <div className="ifood-card-barra">
+            <input type="search" placeholder="Buscar item, categoria ou código" value={busca} onChange={(e) => setBusca(e.target.value)} />
+            <span className="muted">{dados.itens.length} item(ns) em {dados.categorias.length} categoria(s)</span>
+          </div>
+          <div className="ifood-imp-atalhos">
+            <span className="muted">Marcar todos:</span>
+            <button type="button" className="btn-link" onClick={() => todos('sugestao')}>Sugestão</button>
+            <button type="button" className="btn-link" onClick={() => todos('criar')}>Criar</button>
+            <button type="button" className="btn-link" onClick={() => todos('ignorar')}>Ignorar</button>
+          </div>
+          <div className="tabela-wrap ifood-card-tabela">
+            <table className="compacta">
+              <thead><tr><th>No iFood</th><th>Preço</th><th>Situação</th><th style={{ minWidth: 260 }}>O que fazer</th></tr></thead>
+              <tbody>
+                {visiveis.map((i) => {
+                  const e = escolhas[i.item_id] || {};
+                  const [cor, rot] = ROTULO_IMPORTAR[i.situacao];
+                  return (
+                    <tr key={i.item_id}>
+                      <td>{i.nome}<span className="celula-sub"> {i.categoria}{i.codigo ? ` · ${i.codigo}` : ' · sem código PDV'}{i.tem_foto ? ' · com foto' : ''}{i.pausado_no_ifood ? ' · pausado no iFood' : ''}</span></td>
+                      <td>{brl(i.preco)}</td>
+                      <td><span className={`ped-pill ${cor}`}>{rot}</span>{i.produto && <span className="celula-sub">{i.situacao === 'ja_ligado' ? `com ${i.produto.nome}` : `${i.motivo}: ${i.produto.nome}`}</span>}</td>
+                      <td>
+                        <div className="ifood-imp-acao">
+                          <select aria-label={`O que fazer com ${i.nome}`} value={e.acao} onChange={(ev) => mudar(i.item_id, { acao: ev.target.value })}>
+                            <option value="criar">Criar no GiroStock</option>
+                            <option value="ligar">Ligar a um produto</option>
+                            <option value="ignorar">{i.situacao === 'ja_ligado' ? 'Deixar como está' : 'Ignorar'}</option>
+                          </select>
+                          {e.acao === 'ligar' && (
+                            <select aria-label={`Produto para ${i.nome}`} value={e.product_id} onChange={(ev) => mudar(i.item_id, { product_id: ev.target.value })}>
+                              <option value="">Escolha o produto…</option>
+                              {dados.produtos.map((p) => <option key={p.id} value={p.id}>{p.nome}{p.codigo ? ` (${p.codigo})` : ''}</option>)}
+                            </select>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      <div className="modal-actions">
+        <button type="button" onClick={onClose}>Fechar</button>
+        <button type="button" className="btn-primario" disabled={enviando || lista.length === 0 || semProduto} onClick={importar} title={semProduto ? 'Escolha o produto dos itens marcados para ligar' : ''}>
+          {enviando ? 'Importando…' : `Importar (${criar} criar · ${ligar} ligar)`}
+        </button>
+      </div>
+    </>
   );
 }
 

@@ -159,6 +159,15 @@ router.post('/integracoes/:id/cardapio/enviar', configuracoes, async (req, res) 
   res.json(await ifood.enviarCardapio(req.user, integ, ids));
 });
 
+// ---------- importar o cardapio que ja esta montado no iFood ----------
+router.get('/integracoes/:id/cardapio/importar', configuracoes, async (req, res) => {
+  res.json(await ifood.previaImportacao(await integracaoIfood(req)));
+});
+router.post('/integracoes/:id/cardapio/importar', configuracoes, async (req, res) => {
+  const integ = await integracaoIfood(req);
+  res.json(await ifood.importarCardapio(req.user, integ, (req.body || {}).itens));
+});
+
 // ---------- pedidos das plataformas que precisam de atencao ----------
 // Aguardando vinculo de itens ou com erro: a equipe vincula os itens (ou recusa na plataforma).
 router.get('/integracoes/pendencias', pedidos, async (req, res) => {

@@ -19,17 +19,33 @@ function obterTransporte() {
       port: porta,
       secure: porta === 465,
       auth: process.env.SMTP_USUARIO ? { user: process.env.SMTP_USUARIO, pass: process.env.SMTP_SENHA || '' } : undefined,
+    }, {
+      // defesa extra contra os alertas do nodemailer ainda abertos na serie 9 (a 10 exige Node 20):
+      // um destinatario por mensagem e nada de ler arquivo/URL a partir do conteudo
+      maxRecipients: 1, disableFileAccess: true, disableUrlAccess: true,
     });
   }
   return transporte;
 }
 
+// Endereco simples (usuario@dominio), sem nome, comentario, aspas, <>, virgula ou ponto e virgula: o nodemailer
+// nunca precisa interpretar uma lista ou um endereco "criativo" vindo do cliente da loja.
+const EMAIL_SIMPLES = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+function enderecoSeguro(v) {
+  const e = String(v || '').trim();
+  if (e.length > 254 || !EMAIL_SIMPLES.test(e)) throw new Error('endereço de e-mail inválido');
+  return e;
+}
+// Nome do remetente (nome da loja): so texto, sem quebra de linha nem caracteres de endereco.
+const nomeSeguro = (v) => String(v || '').replace(/[\r\n"<>,;:()\\@]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+
 // { para, assunto, texto, html, nomeRemetente }
 async function enviar(m) {
+  m = { ...m, para: enderecoSeguro(m.para), assunto: String(m.assunto || '').replace(/[\r\n]+/g, ' ').slice(0, 200), nomeRemetente: m.nomeRemetente ? nomeSeguro(m.nomeRemetente) : '' };
   if (configurado()) {
     const remetente = process.env.SMTP_REMETENTE || process.env.SMTP_USUARIO;
     await obterTransporte().sendMail({
-      from: m.nomeRemetente ? `"${String(m.nomeRemetente).replace(/"/g, '')}" <${remetente}>` : remetente,
+      from: m.nomeRemetente ? { name: m.nomeRemetente, address: remetente } : remetente,
       to: m.para, subject: m.assunto, text: m.texto, html: m.html,
     });
     return;
@@ -39,4 +55,4 @@ async function enviar(m) {
   fs.writeFileSync(path.join(dirArquivo(), `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`), JSON.stringify({ ...m, em: new Date().toISOString() }, null, 2));
 }
 
-module.exports = { enviar, disponivel, configurado, dirArquivo };
+module.exports = { enviar, disponivel, configurado, dirArquivo, enderecoSeguro };

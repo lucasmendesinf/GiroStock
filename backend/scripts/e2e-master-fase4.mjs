@@ -69,7 +69,8 @@ async function novaEmpresa(rotulo, extra = {}) {
   if (r.s !== 201) throw new Error('empresa nao criada: ' + JSON.stringify(r.j));
   const lg = await login(email(rotulo.toLowerCase()), r.j.senha_temporaria);
   const nova = rnd();
-  await api('POST', '/auth/change-password', { senha_atual: r.j.senha_temporaria, nova_senha: nova }, lg.j.token);
+  const trocou = await api('POST', '/auth/change-password', { senha_atual: r.j.senha_temporaria, nova_senha: nova }, lg.j.token);
+  if (trocou.j && trocou.j.token) lg.j.token = trocou.j.token; // a troca de senha devolve um token novo (as sessoes antigas caem)
   return { id: r.j.empresa.id, nome: r.j.empresa.nome, token: lg.j.token, senha: nova, email: email(rotulo.toLowerCase()) };
 }
 const A = await novaEmpresa('Alfa');
@@ -100,8 +101,10 @@ check('sem motivo -> 400', (await iniciar(A.id, { motivo: '' })).s === 400);
 check('motivo curto (< 10) -> 400', (await iniciar(A.id, { motivo: 'curto' })).s === 400);
 check('motivo longo demais (> 300) -> 400', (await iniciar(A.id, { motivo: 'x'.repeat(301) })).s === 400);
 check('empresa COM 2FA: sem o código -> 400', (await iniciar(A.id, { codigo: undefined })).s === 400);
-const semDois = await api('POST', `/master/empresas/${Bm.id}/suporte`, { motivo: 'Chamado 321: empresa sem 2FA (e2e)', avisar: false }, MAS);
-check('empresa SEM 2FA: entra sem pedir código (201)', semDois.s === 201, semDois);
+const semCodigo = await api('POST', `/master/empresas/${Bm.id}/suporte`, { motivo: 'Chamado 321: empresa sem 2FA (e2e)', avisar: false }, MAS);
+check('empresa SEM 2FA: sem o código também -> 400 (o código é pedido sempre)', semCodigo.s === 400, semCodigo);
+const semDois = await api('POST', `/master/empresas/${Bm.id}/suporte`, { motivo: 'Chamado 321: empresa sem 2FA (e2e)', avisar: false, codigo: await codigo() }, MAS);
+check('empresa SEM 2FA: com o código entra (201)', semDois.s === 201, semDois);
 await api('POST', '/master/suporte/encerrar', null, semDois.j.token);
 check('a lista de empresas informa quem usa 2FA (cliente_2fa)', (await api('GET', '/master/empresas', null, MAS)).j.empresas.filter((e) => [A.id, Bm.id].includes(e.id)).every((e) => e.cliente_2fa === (e.id === A.id)));
 const errado = await iniciar(A.id, { codigo: '000000' });

@@ -1,8 +1,9 @@
+const crypto = require('crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const pool = require('../db/pool');
-const { authRequired, authOuMfaConfigurar } = require('../middleware/auth');
+const { authRequired, authOuMfaConfigurar, hashDoToken } = require('../middleware/auth');
 const totp = require('../services/totp');
 const { areasEfetivas } = require('../middleware/permissions');
 const { logAudit } = require('../utils/audit');
@@ -10,7 +11,8 @@ const config = require('../services/config');
 const { HttpError } = require('../utils/http');
 const modoTeste = require('../services/modoTeste');
 const suporteTeste = require('../services/suporteTeste');
-const { validarNovoEmail } = require('../services/usuarios');
+const { validarNovoEmail, validarSenha } = require('../services/usuarios');
+const tentativas = require('../utils/tentativasLogin');
 const { dadosDaEmpresa, efetivos, aplicarRecursos } = require('../utils/limites');
 
 const router = express.Router();
@@ -48,7 +50,8 @@ const DE_LOGIN = `FROM users u JOIN tenants t ON t.id = u.tenant_id LEFT JOIN lo
 
 // Conclui o login (senha ok e, se houver, 2FA ok): grava ultimo acesso e devolve { token, usuario }.
 async function concluirLogin(user, empresa) {
-  await db.query(`UPDATE users SET ultimo_login = now(), falhas_login = 0 WHERE id = $1`, [user.id]);
+  // Master so chega aqui depois do codigo do 2FA: o codigo acabou de ser confirmado (acoes sensiveis liberadas por alguns minutos).
+  await db.query(`UPDATE users SET ultimo_login = now(), falhas_login = 0${user.perfil === 'Master' ? ', codigo_confirmado_em = now()' : ''} WHERE id = $1`, [user.id]);
   user.modulos = empresa ? efetivos(empresa).recursos : null;
   user.areasEfetivas = aplicarRecursos(areasEfetivas(user.perfil, user.permissoes), user.modulos);
   user.extras = await lojasExtras(user.id);
@@ -80,25 +83,32 @@ async function registrarFalhaDeUsuarioInexistente(email) {
   } catch (e) { /* auditoria nao pode derrubar o login */ }
 }
 
+// Hash de uma senha aleatoria (custo 10, o mesmo das senhas reais): usado so para gastar o mesmo tempo quando o e-mail nao existe.
+const HASH_FALSO = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
+
 router.post('/login', async (req, res) => {
   const { email, senha } = req.body || {};
   if (!email || !senha) {
     return res.status(400).json({ erro: 'email e senha são obrigatórios' });
   }
 
+  // Muitas tentativas erradas deste IP ou para este e-mail: espera, sem nem conferir a senha.
+  const espera = tentativas.bloqueio(req, email);
+  if (espera) return tentativas.responder429(res, espera);
+
   const { rows } = await db.query(`SELECT ${COLUNAS_LOGIN} ${DE_LOGIN} WHERE lower(u.email::text) = lower($1)`, [email]);
   const user = rows[0];
-  if (!user || !user.ativo) {
+  if (!user || !user.ativo || (user.perfil === 'Master' && adminUrl())) {
+    // Mesmo tempo de resposta de uma senha errada: o tempo nao revela se o e-mail existe.
+    await bcrypt.compare(String(senha), HASH_FALSO);
     if (!user) await registrarFalhaDeUsuarioInexistente(email);
+    tentativas.registrarErro(req, email);
     return res.status(401).json({ erro: 'Credenciais invalidas' });
   }
 
-  if (user.perfil === 'Master' && adminUrl()) {
-    return res.status(401).json({ erro: 'Credenciais invalidas' });
-  }
-
-  const ok = await bcrypt.compare(senha, user.senha_hash);
+  const ok = await bcrypt.compare(String(senha), user.senha_hash);
   if (!ok) {
+    tentativas.registrarErro(req, email);
     // Contagem de falhas (painel Master > Usuarios & seguranca): zera no login correto.
     const { rows: f } = await db.query(`UPDATE users SET falhas_login = falhas_login + 1, ultima_falha_em = now() WHERE id = $1 RETURNING falhas_login`, [user.id]);
     if (deveAuditarFalha(f[0].falhas_login)) {
@@ -107,6 +117,7 @@ router.post('/login', async (req, res) => {
     }
     return res.status(401).json({ erro: 'Credenciais invalidas' });
   }
+  tentativas.registrarAcerto(email);
   // Modo manutencao: so o Master entra.
   const manut = await config.obter('manutencao');
   if (manut.ativo && user.perfil !== 'Master') {
@@ -194,19 +205,30 @@ router.get('/me', authRequired, async (req, res) => {
   res.json({ ...dadosDoUsuario(rows[0]), adminUrl: req.user.master ? adminUrl() : null, suporte: req.user.suporte ? { ativo: true, empresa: req.user.suporte.empresaNome, empresaId: req.user.suporte.empresaId, edicao: req.user.suporte.edicao, expiraEm: req.user.suporte.expiraEm } : null, suporteTeste: req.user.suporteTeste ? { ativo: true, empresa: req.user.suporteTeste.empresaNome, expiraEm: req.user.suporteTeste.expiraEm, dias: suporteTeste.DIAS, paradoMin: suporteTeste.PARADO_MIN } : null, parametros: await config.parametrosPublicos(), manutencao: manut.ativo && !req.user.master ? { ativo: true, mensagem: manut.mensagem || '' } : null });
 });
 
+// Sair: o token desta sessao deixa de valer no servidor (os outros aparelhos continuam). Guarda so o hash, ate o token expirar.
+router.post('/sair', authRequired, async (req, res) => {
+  const token = (req.headers.authorization || '').slice(7);
+  const { exp } = jwt.decode(token) || {};
+  const expira = exp ? new Date(exp * 1000) : new Date(Date.now() + 24 * 3600 * 1000);
+  await db.query(`INSERT INTO sessoes_encerradas (token_hash, expira_em) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [hashDoToken(token), expira]);
+  await db.query(`DELETE FROM sessoes_encerradas WHERE expira_em < now()`);
+  res.status(204).end();
+});
+
 // Troca da propria senha (exige a senha atual).
 router.post('/change-password', authRequired, async (req, res) => {
   const { senha_atual, nova_senha } = req.body || {};
   if (!senha_atual || !nova_senha) throw new HttpError(400, 'senha atual e nova senha são obrigatórias');
-  if (String(nova_senha).length < 6) throw new HttpError(400, 'a nova senha deve ter no mínimo 6 caracteres');
-  const { rows } = await db.query(`SELECT senha_hash FROM users WHERE id = $1`, [req.user.id]);
+  const { rows } = await db.query(`SELECT id, tenant_id, perfil, location_id, senha_hash FROM users WHERE id = $1`, [req.user.id]);
+  validarSenha(nova_senha, rows[0].perfil);
   if (!(await bcrypt.compare(String(senha_atual), rows[0].senha_hash))) {
     throw new HttpError(400, 'senha atual incorreta');
   }
   const hash = await bcrypt.hash(String(nova_senha), 10);
-  await db.query(`UPDATE users SET senha_hash = $1, deve_trocar_senha = false WHERE id = $2`, [hash, req.user.id]);
+  // Senha nova derruba TODAS as sessoes abertas (outros computadores e celulares); esta continua com o token novo.
+  await db.query(`UPDATE users SET senha_hash = $1, deve_trocar_senha = false, sessoes_validas_desde = date_trunc('second', now()) WHERE id = $2`, [hash, req.user.id]);
   await logAudit(db, { tenantId: req.user.tenantId, usuarioId: req.user.id, acao: 'trocar_senha', recurso: 'users', recursoId: req.user.id });
-  res.status(204).send();
+  res.json({ token: assinar(rows[0]) });
 });
 
 // Troca do proprio e-mail de acesso (exige a senha atual). Nao derruba sessoes: o token identifica o usuario pelo id.
@@ -224,7 +246,8 @@ router.post('/alterar-email', authRequired, async (req, res) => {
 
 function assinar(user, extra = {}) {
   return jwt.sign(
-    { sub: user.id, tenantId: user.tenant_id, perfil: user.perfil, locationId: user.location_id, ...extra },
+    // jti aleatorio: dois logins no mesmo segundo geram tokens diferentes ("Sair" em um nao derruba o outro).
+    { sub: user.id, tenantId: user.tenant_id, perfil: user.perfil, locationId: user.location_id, jti: crypto.randomBytes(9).toString('base64url'), ...extra },
     process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '8h' }
   );
@@ -343,6 +366,8 @@ function tokenMfa(req, tipo) {
 
 // Segundo passo do login: codigo do app autenticador OU codigo de recuperacao.
 router.post('/2fa/verificar', async (req, res) => {
+  const espera = tentativas.bloqueio(req);
+  if (espera) return tentativas.responder429(res, espera);
   const p = tokenMfa(req, 'pendente');
   const codigo = String((req.body || {}).codigo || '').trim();
   if (!codigo) throw new HttpError(400, 'informe o código');
@@ -355,7 +380,7 @@ router.post('/2fa/verificar', async (req, res) => {
     return res.status(403).json({ erro: 'empresa suspensa', empresaSuspensa: true, motivo: empresa.suspenso_motivo || null });
   }
   const tipo = await conferirCodigo(user, codigo, { recuperacao: true });
-  if (!tipo) await falhaCodigo(user);
+  if (!tipo) { tentativas.registrarErro(req); await falhaCodigo(user); }
   await db.query(`UPDATE users SET totp_falhas = 0, totp_bloqueado_ate = NULL WHERE id = $1`, [user.id]);
   const resp = await concluirLogin(user, empresa);
   if (tipo === 'recuperacao') {
@@ -471,17 +496,21 @@ router.post('/2fa/codigos-recuperacao', authRequired, async (req, res) => {
 router.post('/redefinir-senha', async (req, res) => {
   const { email, codigo, nova_senha: novaSenha } = req.body || {};
   if (!email || !codigo || !novaSenha) throw new HttpError(400, 'informe e-mail, código e a nova senha');
-  if (String(novaSenha).length < 6) throw new HttpError(400, 'a nova senha deve ter no mínimo 6 caracteres');
+  const espera = tentativas.bloqueio(req);
+  if (espera) return tentativas.responder429(res, espera);
   const generico = new HttpError(400, 'Não foi possível redefinir: confira o e-mail e o código.');
   const { rows } = await db.query(`SELECT ${COLUNAS_LOGIN} ${DE_LOGIN} WHERE lower(u.email::text) = lower($1)`, [String(email).trim()]);
   const user = rows[0];
   if (!user || !user.ativo || !user.totp_ativo || !totp.disponivel() || (user.perfil === 'Master' && adminUrl())) {
+    tentativas.registrarErro(req);
     await new Promise((ok) => setTimeout(ok, 400)); // atraso parecido com o caminho real
     throw generico;
   }
+  validarSenha(novaSenha, user.perfil);
   bloqueado(user);
   const tipo = await conferirCodigo(user, String(codigo).trim(), { recuperacao: true });
   if (!tipo) {
+    tentativas.registrarErro(req);
     try { await falhaCodigo(user); } catch (e) { if (e.status === 429) throw e; }
     throw generico;
   }

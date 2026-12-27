@@ -1,3 +1,4 @@
+import { confirmarCodigoSePreciso } from '../../api/client';
 // Apoio do painel Master.
 const ALFABETO = 'abcdefghjkmnpqrstuvwxyz23456789'; // sem caracteres ambiguos (i, l, o, 0, 1)
 
@@ -32,8 +33,12 @@ export function bytes(n) {
 }
 
 // Baixa um arquivo protegido (precisa do token): busca com Authorization e entrega ao navegador.
-export async function baixarArquivo(url, nome) {
+export async function baixarArquivo(url, nome, jaConfirmou = false) {
   const res = await fetch(url, { headers: { Authorization: `Bearer ${localStorage.getItem('girostock_token')}` } });
+  if (res.status === 403 && !jaConfirmou) {
+    const dados = await res.clone().json().catch(() => null);
+    if (await confirmarCodigoSePreciso(dados)) return baixarArquivo(url, nome, true);
+  }
   if (!res.ok) {
     let msg = `Erro ${res.status}`;
     try { msg = (await res.json()).erro || msg; } catch { /* sem corpo */ }

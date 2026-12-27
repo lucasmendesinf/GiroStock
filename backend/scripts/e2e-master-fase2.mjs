@@ -57,7 +57,8 @@ const A = cA.j.empresa;
 const SENHA_ADM = cA.j.senha_temporaria;
 const NOVA = rnd();
 let TA = (await login(email('adm'), SENHA_ADM)).j.token;
-await api('POST', '/auth/change-password', { senha_atual: SENHA_ADM, nova_senha: NOVA }, TA);
+const trocou = await api('POST', '/auth/change-password', { senha_atual: SENHA_ADM, nova_senha: NOVA }, TA);
+if (trocou.j && trocou.j.token) TA = trocou.j.token; // a troca devolve token novo (as sessoes antigas caem)
 const admRow = (await prod.query(`SELECT id FROM users WHERE lower(email::text) = lower($1)`, [email('adm')])).rows[0];
 
 // ---------- 1. Acesso ----------

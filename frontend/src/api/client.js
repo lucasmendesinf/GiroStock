@@ -4,8 +4,18 @@ function getToken() {
   return localStorage.getItem('girostock_token');
 }
 
+// Acoes sensiveis do Master: quando o servidor pede o codigo do 2FA (403 precisa_codigo), a janela ConfirmarCodigo
+// (registrada aqui) pede o codigo; confirmado, a mesma requisicao e repetida. Cancelado, o erro segue normalmente.
+let pedidoDeCodigo = null;
+export function definirPedidoDeCodigo(fn) { pedidoDeCodigo = fn; }
+export async function confirmarCodigoSePreciso(dados) {
+  if (!(dados && dados.precisa_codigo && pedidoDeCodigo)) return false;
+  return pedidoDeCodigo();
+}
+
 // opcoes.token: token explicito (o token_mfa do 2FA, que nunca vai para o localStorage); nesse caso erros 401 nao derrubam a sessao.
-async function request(path, { method = 'GET', body, token: tokenExplicito } = {}) {
+async function request(path, opcoes = {}) {
+  const { method = 'GET', body, token: tokenExplicito, semPedirCodigo } = opcoes;
   const headers = { 'Content-Type': 'application/json' };
   const token = tokenExplicito || getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -27,6 +37,9 @@ async function request(path, { method = 'GET', body, token: tokenExplicito } = {
   if (res.status === 204) return null;
 
   const data = await res.json().catch(() => null);
+  if (res.status === 403 && !semPedirCodigo && (await confirmarCodigoSePreciso(data))) {
+    return request(path, { ...opcoes, semPedirCodigo: true });
+  }
   if (!res.ok) {
     // Sessao expirada/usuario desativado: volta para o login.
     // Sessao de suporte vencida/encerrada: volta ao painel Master com o token guardado (em vez de cair no login).
@@ -94,6 +107,14 @@ export function voltarAoAdmin(aviso) {
   localStorage.removeItem('girostock_admin_url');
   window.location.assign(aviso ? `${url}/?aviso=${encodeURIComponent(aviso)}` : url);
   return true;
+}
+
+// "Sair": encerra o token no servidor (melhor esforco: sem internet, a tela sai do mesmo jeito).
+export function encerrarNoServidor(token) {
+  if (!token) return;
+  try {
+    fetch(`${BASE_URL}/auth/sair`, { method: 'POST', keepalive: true, headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+  } catch { /* sem conexao */ }
 }
 
 export function saveSession(token, usuario) {

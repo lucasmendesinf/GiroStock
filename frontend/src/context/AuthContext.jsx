@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useCallback, useEffect } from 'react';
-import { api, saveSession, clearSession, getCurrentUser, updateStoredUser, voltarAoAdmin } from '../api/client';
+import { api, saveSession, clearSession, getCurrentUser, updateStoredUser, voltarAoAdmin, encerrarNoServidor } from '../api/client';
 
 const AuthContext = createContext(null);
 
@@ -121,6 +121,9 @@ export function AuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(() => {
+    // Encerra no servidor o token desta sessao (e o do Master guardado durante um suporte), nao so no navegador.
+    encerrarNoServidor(localStorage.getItem('girostock_token'));
+    encerrarNoServidor(localStorage.getItem('girostock_master_token'));
     localStorage.removeItem('girostock_admin_url');
     localStorage.removeItem('girostock_master_token');
     localStorage.removeItem('girostock_master_user');

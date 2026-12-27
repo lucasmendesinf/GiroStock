@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/UiContext.jsx';
 import { Field, Modal } from '../../components/ui.jsx';
 
-// "Entrar como suporte": motivo obrigatorio, codigo do 2FA, avisar administradores (ligado) e permitir edicao (desligado).
+// "Entrar como suporte": motivo obrigatorio, codigo do 2FA (sempre), avisar administradores (ligado) e permitir edicao (desligado).
 export default function SuporteModal({ empresa, onClose }) {
   const { entrarSuporte } = useAuth();
   const toast = useToast();
@@ -13,14 +13,13 @@ export default function SuporteModal({ empresa, onClose }) {
   const [avisar, setAvisar] = useState(true);
   const [edicao, setEdicao] = useState(false);
   const [enviando, setEnviando] = useState(false);
-  const pedeCodigo = empresa.cliente_2fa !== false; // so quando a empresa usa 2FA (sem a informacao, pede por seguranca)
   const [erro, setErro] = useState(null);
 
   async function enviar(e) {
     e.preventDefault();
     setErro(null); setEnviando(true);
     try {
-      await entrarSuporte({ empresaId: empresa.id, motivo: motivo.trim(), codigo: pedeCodigo ? codigo.trim() : undefined, avisar, edicao });
+      await entrarSuporte({ empresaId: empresa.id, motivo: motivo.trim(), codigo: codigo.trim(), avisar, edicao });
       window.location.assign('/');
     } catch (err) { setErro(err.message); setCodigo(''); setEnviando(false); toast.erro(err); }
   }
@@ -40,15 +39,13 @@ export default function SuporteModal({ empresa, onClose }) {
           <button type="button" role="switch" aria-checked={edicao} aria-label="Permitir edição" className={edicao ? 'on' : ''} onClick={() => setEdicao(!edicao)} />
           <span>Permitir edição durante o suporte<div className="cl-sub">Só cadastros (produtos, fornecedores, lojas, PDVs, estoque). Usuários, senhas, 2FA, cancelamentos e exclusões ficam sempre bloqueados.</div></span>
         </div>
-        {pedeCodigo ? (
-          <Field label="Código do app autenticador *" hint="Esta empresa usa verificação em duas etapas: confirme com o seu código (6 dígitos).">
-            <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={codigo} onChange={(e) => setCodigo(e.target.value.replace(/\D/g, ''))} required />
-          </Field>
-        ) : <p className="cl-sub" style={{ margin: 0 }}>Esta empresa não usa verificação em duas etapas: não é preciso informar código.</p>}
+        <Field label="Código do app autenticador *" hint="Confirme que é você com o código de 6 dígitos do seu app (pedido sempre ao entrar como suporte).">
+          <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={codigo} onChange={(e) => setCodigo(e.target.value.replace(/\D/g, ''))} required />
+        </Field>
         {erro && <p className="error" role="alert">{erro}</p>}
         <div className="modal-actions">
           <button type="button" onClick={onClose} disabled={enviando}>Cancelar</button>
-          <button type="submit" disabled={enviando || motivo.trim().length < 10 || (pedeCodigo && codigo.length !== 6)}>{enviando ? 'Entrando…' : 'Entrar'}</button>
+          <button type="submit" disabled={enviando || motivo.trim().length < 10 || codigo.length !== 6}>{enviando ? 'Entrando…' : 'Entrar'}</button>
         </div>
       </form>
     </Modal>

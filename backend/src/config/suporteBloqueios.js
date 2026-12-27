@@ -14,6 +14,7 @@ const LEITURA = ['GET', 'HEAD', 'OPTIONS'];
 
 const LIBERADAS = [
   { metodo: 'POST', re: /^\/master\/suporte\/encerrar$/ },
+  { metodo: 'POST', re: /^\/auth\/sair$/ }, // "Sair" encerra o proprio token no servidor
   // "Testar sem gravar": copia a empresa para o banco de teste (as gravacoes do teste nunca chegam a producao).
   { metodo: 'POST', re: /^\/master\/suporte\/testar$/ },
 ];

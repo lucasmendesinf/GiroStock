@@ -186,7 +186,7 @@ function NovoUsuario({ matriz, locations, onClose, onSalvo }) {
         </div>
         <CamposPerfilLoja form={form} setForm={setForm} locations={locations} matriz={matriz} />
         <div className="form-grid">
-          <Field label="Senha *" hint="Mínimo de 6 caracteres"><input type="password" autoComplete="new-password" minLength={6} value={form.senha} onChange={(e) => setForm({ ...form, senha: e.target.value })} required /></Field>
+          <Field label="Senha *" hint="Mínimo de 8 caracteres"><input type="password" autoComplete="new-password" minLength={8} value={form.senha} onChange={(e) => setForm({ ...form, senha: e.target.value })} required /></Field>
           <Field label="Confirmar senha *"><input type="password" autoComplete="new-password" value={form.confirmarSenha} onChange={(e) => setForm({ ...form, confirmarSenha: e.target.value })} required /></Field>
         </div>
         <label className="check-linha"><input type="checkbox" checked={!!form.totp_exigido} onChange={(e) => setForm({ ...form, totp_exigido: e.target.checked })} /> Exigir verificação em duas etapas (2FA) no primeiro acesso</label>
@@ -254,7 +254,7 @@ function RedefinirSenha({ usuario, onClose }) {
   return (
     <Modal titulo={`Redefinir senha de ${usuario.nome}`} onClose={onClose}>
       <form onSubmit={salvar} className="form-stack">
-        <Field label="Nova senha" hint="Mínimo de 6 caracteres"><input type="password" autoComplete="new-password" autoFocus minLength={6} value={senha} onChange={(e) => setSenha(e.target.value)} required /></Field>
+        <Field label="Nova senha" hint="Mínimo de 8 caracteres"><input type="password" autoComplete="new-password" autoFocus minLength={8} value={senha} onChange={(e) => setSenha(e.target.value)} required /></Field>
         <Field label="Confirmar nova senha"><input type="password" autoComplete="new-password" value={confirmacao} onChange={(e) => setConfirmacao(e.target.value)} required /></Field>
         <div className="modal-actions">
           <button type="button" onClick={onClose}>Cancelar</button>

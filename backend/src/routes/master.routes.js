@@ -18,6 +18,7 @@ const pool = require('../db/pool');
 const lojaVirtual = require('../services/lojaVirtual');
 const dnsLoja = require('../services/dnsLoja');
 const dominiosServidor = require('../services/dominiosServidor');
+const { exigirCodigoRecente: comCodigo, marcarCodigoConfirmado, MINUTOS } = require('../middleware/codigoRecente');
 
 // Painel Master. Todas as rotas exigem a area Master e usam SEMPRE a producao (pool.producao), mesmo em modo teste.
 // Nada aqui le ou devolve vendas, pedidos, clientes ou produtos das empresas: o Master administra a plataforma.
@@ -25,6 +26,15 @@ const agendaSite = require('../services/agenda');
 const router = express.Router();
 router.use('/master', requireArea('Master'));
 const db = pool.producao;
+
+// Confirma o codigo do app autenticador do Master: libera as acoes sensiveis (comCodigo) pelos proximos minutos.
+router.post('/master/confirmar-codigo', async (req, res) => {
+  const codigo = String((req.body || {}).codigo || '').trim();
+  if (!/^\d{6}$/.test(codigo)) throw new HttpError(400, 'informe o código de 6 dígitos do seu app autenticador');
+  await require('./auth.routes').reautenticarTotp(req.user.id, codigo);
+  await marcarCodigoConfirmado(db, req.user.id);
+  res.json({ ok: true, minutos: MINUTOS });
+});
 
 const ALFABETO = 'abcdefghjkmnpqrstuvwxyz23456789'; // sem caracteres ambiguos (i, l, o, 0, 1)
 function gerarSenha(tamanho = 10) {
@@ -47,7 +57,7 @@ router.get('/master/modo-teste/status', async (req, res) => {
 });
 
 // Copia TUDO da producao para o teste (substitui o banco de teste inteiro). So Master; confirmacao digitada.
-router.post('/master/modo-teste/copiar-producao', async (req, res) => {
+router.post('/master/modo-teste/copiar-producao', comCodigo, async (req, res) => {
   const b = req.body || {};
   if (b.confirmacao !== 'COPIAR') throw new HttpError(400, 'digite COPIAR para confirmar');
   if (!req.user.master) throw new HttpError(403, 'somente o Master pode copiar a produção para o teste');
@@ -371,13 +381,13 @@ const auditDom = (req, acao, detalhes) => logAudit(db, { tenantId: req.user.tena
 router.get('/master/dominios', async (req, res) => {
   res.json(await dominiosServidor.listar());
 });
-router.put('/master/dominios/acesso', async (req, res) => {
+router.put('/master/dominios/acesso', comCodigo, async (req, res) => {
   const b = req.body || {};
   const r = await dominiosServidor.salvarAcesso(b, req.user.id);
   await auditDom(req, 'master_cpanel_acesso_salvar', { url: r.url, usuario: r.usuario, pasta: r.pasta, token_novo: !!String(b.token || '').trim() });
   res.json(r);
 });
-router.delete('/master/dominios/acesso', async (req, res) => {
+router.delete('/master/dominios/acesso', comCodigo, async (req, res) => {
   const r = await dominiosServidor.removerAcesso();
   await auditDom(req, 'master_cpanel_acesso_remover', {});
   res.json(r);
@@ -449,7 +459,7 @@ router.get('/master/usuarios', async (req, res) => {
 });
 
 // Novo usuario SEMPRE dentro de uma empresa. A senha temporaria (informada ou gerada) aparece uma unica vez.
-router.post('/master/usuarios', async (req, res) => {
+router.post('/master/usuarios', comCodigo, async (req, res) => {
   const b = req.body || {};
   if (!b.empresa_id) throw new HttpError(400, 'escolha a empresa do usuário');
   if (b.perfil === 'Master') throw new HttpError(403, 'o perfil Master só pode ser criado por script');
@@ -498,7 +508,7 @@ router.post('/master/usuarios/:id/encerrar-sessoes', async (req, res) => {
 
 // Redefinir a senha de um usuario de empresa: o servidor GERA uma senha aleatoria, que aparece UMA vez na resposta (nunca em log
 // ou auditoria). Exige troca no proximo login e derruba as sessoes abertas do usuario. Nunca vale para o Master (so por script).
-router.post('/master/usuarios/:id/redefinir-senha', async (req, res) => {
+router.post('/master/usuarios/:id/redefinir-senha', comCodigo, async (req, res) => {
   const u = await alvoOuErro(req.params.id);
   const senha = gerarSenha();
   const hash = await bcrypt.hash(senha, 10);
@@ -508,7 +518,7 @@ router.post('/master/usuarios/:id/redefinir-senha', async (req, res) => {
 });
 
 // Alterar o e-mail de acesso de um usuario de empresa (unico no sistema). Derruba as sessoes abertas dele.
-router.patch('/master/usuarios/:id/email', async (req, res) => {
+router.patch('/master/usuarios/:id/email', comCodigo, async (req, res) => {
   const u = await alvoOuErro(req.params.id);
   const novo = await validarNovoEmail(db, u.id, (req.body || {}).email);
   const ant = (await db.query(`SELECT email FROM users WHERE id = $1`, [u.id])).rows[0].email;
@@ -519,14 +529,14 @@ router.patch('/master/usuarios/:id/email', async (req, res) => {
 });
 
 // O Master pode resetar o 2FA de qualquer usuario (inclusive outro Master nao: so por script).
-router.post('/master/usuarios/:id/2fa/resetar', async (req, res) => {
+router.post('/master/usuarios/:id/2fa/resetar', comCodigo, async (req, res) => {
   const u = await alvoOuErro(req.params.id);
   await resetarDoisFatores(db, u.id);
   await logAudit(db, { tenantId: u.tenant_id, usuarioId: req.user.id, acao: 'resetar_2fa', recurso: 'users', recursoId: u.id });
   res.json({ ok: true });
 });
 
-router.patch('/master/usuarios/:id/exigir-2fa', async (req, res) => {
+router.patch('/master/usuarios/:id/exigir-2fa', comCodigo, async (req, res) => {
   const u = await alvoOuErro(req.params.id);
   const exigido = !!(req.body || {}).exigido;
   await db.query(`UPDATE users SET totp_exigido = $1 WHERE id = $2`, [exigido, u.id]);

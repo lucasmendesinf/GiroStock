@@ -284,7 +284,7 @@ console.log('\n# 9. Regressao');
 const lgReg = await login(email('ger'), SENHA_G);
 check('login de usuario SEM 2FA continua igual', lgReg.s === 200 && lgReg.j.token && !lgReg.j.mfa);
 const novaSenha = rnd();
-check('troca de senha continua funcionando', (await api('POST', '/auth/change-password', { senha_atual: SENHA_G, nova_senha: novaSenha }, lgReg.j.token)).s === 204 && (await login(email('ger'), novaSenha)).s === 200);
+check('troca de senha continua funcionando', (await api('POST', '/auth/change-password', { senha_atual: SENHA_G, nova_senha: novaSenha }, lgReg.j.token)).s === 200 && (await login(email('ger'), novaSenha)).s === 200);
 check('Master volta a exigir o codigo ao logar de novo', (await login(EMAIL_MASTER, SENHA_MASTER)).j.mfa === 'pendente');
 // script de emergencia para o Master
 const rs1 = spawnSync('node', ['scripts/resetar-2fa.js'], { cwd: raiz, env: { ...process.env, RESET_EMAIL: EMAIL_MASTER }, encoding: 'utf8' });

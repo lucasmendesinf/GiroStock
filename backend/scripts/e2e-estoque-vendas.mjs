@@ -154,7 +154,7 @@ check('B nao ve detalhe de produto da A', st(await r('GET', `/products/${P}`, nu
 check('B nao edita fornecedor da A', st(await r('PUT', `/suppliers/${sup.j.id}`, { nome: 'hack', documento: '07526557000100', telefone: '4199990000', categoria: 'Bebidas' }, BT), 404));
 check('B nao cria terminal em loja da A', st(await r('POST', '/terminals', { nome: 'x', location_id: L.Distribuidora }, BT), 404));
 check('B nao abre caixa em terminal da A', st(await r('POST', '/cash-sessions', { terminal_id: PDV1, valor_inicial: 0 }, BT), 404));
-check('mesmo e-mail em outra empresa -> 409', st(await r('POST', '/users', { nome: 'Dup', email: 'admin@girostock.local', senha: '123456', perfil: 'Caixa/Operador' }, BT), 409));
+check('mesmo e-mail em outra empresa -> 409', st(await r('POST', '/users', { nome: 'Dup', email: 'admin@girostock.local', senha: 'Senha-de-teste1', perfil: 'Caixa/Operador' }, BT), 409));
 
 console.log('\n# 8. Vendas');
 await r('POST', '/cash-sessions', { terminal_id: PDV1, valor_inicial: 100 }, A);
@@ -180,10 +180,10 @@ const buscaBarra = (await r('GET', `/products/search?barcode=7891000100103&termi
 check('PDV: busca por codigo de barras retorna saldo 0 na loja', buscaBarra.length === 1 && Number(buscaBarra[0].saldo) === 0, buscaBarra);
 
 console.log('\n# 9. Cancelamento de venda');
-await r('POST', '/users', { nome: 'Caixa Distrib', email: 'cx@d.com', senha: '123456', perfil: 'Caixa/Operador', location_id: L.Distribuidora }, A);
-await r('POST', '/users', { nome: 'Gerente', email: 'ger@d.com', senha: '123456', perfil: 'Gerente' }, A);
-const CX = await login('cx@d.com', '123456');
-const GER = await login('ger@d.com', '123456');
+await r('POST', '/users', { nome: 'Caixa Distrib', email: 'cx@d.com', senha: 'Senha-de-teste1', perfil: 'Caixa/Operador', location_id: L.Distribuidora }, A);
+await r('POST', '/users', { nome: 'Gerente', email: 'ger@d.com', senha: 'Senha-de-teste1', perfil: 'Gerente' }, A);
+let CX = await login('cx@d.com', 'Senha-de-teste1');
+const GER = await login('ger@d.com', 'Senha-de-teste1');
 check('caixa nao cancela venda -> 403', st(await r('POST', `/sales/${v1.j.id}/cancel`, { motivo: 'cliente desistiu' }, CX), 403));
 check('cancelar sem motivo -> 400', st(await r('POST', `/sales/${v1.j.id}/cancel`, {}, GER), 400));
 const antes = (await r('GET', `/cash-sessions/current?terminal_id=${PDV1}`, null, A)).j;
@@ -208,13 +208,13 @@ check('historico mostra venda cancelada com status', hist.itens.some((h) => h.st
 
 console.log('\n# 10. Usuario restrito a sua loja');
 await r('POST', '/cash-sessions', { terminal_id: PDV1, valor_inicial: 0 }, A);
-await r('POST', '/users', { nome: 'Caixa Tabacaria', email: 'cx@t.com', senha: '123456', perfil: 'Caixa/Operador', location_id: L.Tabacaria }, A);
-const CXT = await login('cx@t.com', '123456');
+await r('POST', '/users', { nome: 'Caixa Tabacaria', email: 'cx@t.com', senha: 'Senha-de-teste1', perfil: 'Caixa/Operador', location_id: L.Tabacaria }, A);
+const CXT = await login('cx@t.com', 'Senha-de-teste1');
 check('caixa da Tabacaria nao vende no PDV da Distribuidora -> 403', st(await r('POST', '/sales', { terminal_id: PDV1, itens: [{ product_id: refri, quantidade: 1 }], forma_pagamento: 'pix' }, CXT), 403));
 check('caixa da Tabacaria so ve terminais da Tabacaria', (await r('GET', '/terminals', null, CXT)).j.length === 0);
 check('caixa da Distribuidora vende no PDV 01', st(await r('POST', '/sales', { terminal_id: PDV1, itens: [{ product_id: refri, quantidade: 1 }], forma_pagamento: 'pix' }, CX), 201));
-await r('POST', '/users', { nome: 'Estoque Tab', email: 'est@t.com', senha: '123456', perfil: 'Estoque', location_id: L.Tabacaria }, A);
-const EST = await login('est@t.com', '123456');
+await r('POST', '/users', { nome: 'Estoque Tab', email: 'est@t.com', senha: 'Senha-de-teste1', perfil: 'Estoque', location_id: L.Tabacaria }, A);
+const EST = await login('est@t.com', 'Senha-de-teste1');
 check('estoquista da Tabacaria nao lanca entrada na Distribuidora', st(await r('POST', '/stock-movements', { product_id: P, tipo: 'entrada', quantidade: 1, location_destino_id: L.Distribuidora, motivo: 'x' }, EST), 403));
 check('estoquista da Tabacaria nao puxa estoque da Distribuidora', st(await r('POST', '/stock-movements', { product_id: P, tipo: 'transferencia', quantidade: 1, location_origem_id: L.Distribuidora, location_destino_id: L.Tabacaria, motivo: 'x' }, EST), 403));
 check('estoquista da Tabacaria envia da Tabacaria para outra loja', st(await r('POST', '/stock-movements', { product_id: P, tipo: 'transferencia', quantidade: 1, location_origem_id: L.Tabacaria, location_destino_id: L.Distribuidora, motivo: 'devolucao' }, EST), 201));
@@ -308,13 +308,16 @@ const me = (await r('GET', '/auth/me', null, A)).j;
 check('/auth/me traz areas, empresa e loja', me.areas && me.areas.Vendas === true && !!me.empresaNome, me);
 const meCx = (await r('GET', '/auth/me', null, CX)).j;
 check('perfil caixa so tem a area de Vendas', meCx.areas.Vendas && !meCx.areas.Estoque && !meCx.areas.Relatorios && meCx.locationNome === 'Distribuidora', meCx);
-check('troca de senha com senha atual errada -> 400', st(await r('POST', '/auth/change-password', { senha_atual: 'errada', nova_senha: 'nova123' }, CX), 400));
-check('troca da propria senha', st(await r('POST', '/auth/change-password', { senha_atual: '123456', nova_senha: 'nova123' }, CX), 204));
-check('login com a nova senha', !!(await login('cx@d.com', 'nova123')));
+check('troca de senha com senha atual errada -> 400', st(await r('POST', '/auth/change-password', { senha_atual: 'errada', nova_senha: 'Nova-senha-123' }, CX), 400));
+const trocaCx = await r('POST', '/auth/change-password', { senha_atual: 'Senha-de-teste1', nova_senha: 'Nova-senha-123' }, CX);
+check('troca da propria senha (devolve token novo)', st(trocaCx, 200) && !!trocaCx.j.token);
+CX = trocaCx.j.token;
+check('login com a nova senha', !!(await login('cx@d.com', 'Nova-senha-123')));
 const cxId = (await r('GET', '/users', null, A)).j.find((u) => u.email === 'cx@d.com').id;
-check('admin redefine senha do usuario', st(await r('PATCH', `/users/${cxId}/password`, { senha: 'reset99' }, A), 204) && !!(await login('cx@d.com', 'reset99')));
+check('admin redefine senha do usuario', st(await r('PATCH', `/users/${cxId}/password`, { senha: 'Reset-senha-99' }, A), 204) && !!(await login('cx@d.com', 'Reset-senha-99')));
+CX = await login('cx@d.com', 'Reset-senha-99'); // a senha redefinida derruba as sessoes abertas do caixa
 check('admin edita nome do usuario', (await r('PATCH', `/users/${cxId}`, { nome: 'Caixa Renomeado' }, A)).j.nome === 'Caixa Renomeado');
-check('caixa nao redefine senha de ninguem -> 403', st(await r('PATCH', `/users/${cxId}/password`, { senha: 'x12345' }, CX), 403));
+check('caixa nao redefine senha de ninguem -> 403', st(await r('PATCH', `/users/${cxId}/password`, { senha: 'Outra-senha-12' }, CX), 403));
 const erroAcento = await r('POST', '/stock-movements', { product_id: agua.id, tipo: 'saida', quantidade: 9999, location_origem_id: L.Distribuidora, motivo: 'x' }, A);
 check('mensagens de erro com acento', /disponível/.test(erroAcento.j.erro), erroAcento.j);
 

@@ -89,7 +89,7 @@ export default function Login() {
           <p className="login-sub">Para contas com verificação em duas etapas: informe o e-mail, o código do app autenticador (ou um código de recuperação) e a nova senha.</p>
           <label>E-mail<input type="email" autoComplete="username" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
           <label>Código do app ou de recuperação<input autoComplete="off" spellCheck={false} value={rs.codigo} onChange={(e) => setRs({ ...rs, codigo: e.target.value })} required /></label>
-          <label>Nova senha<input type="password" autoComplete="new-password" minLength={6} value={rs.nova} onChange={(e) => setRs({ ...rs, nova: e.target.value })} required /></label>
+          <label>Nova senha<input type="password" autoComplete="new-password" minLength={8} value={rs.nova} onChange={(e) => setRs({ ...rs, nova: e.target.value })} required /></label>
           <label>Confirmar nova senha<input type="password" autoComplete="new-password" value={rs.confirmar} onChange={(e) => setRs({ ...rs, confirmar: e.target.value })} required /></label>
           {erro && <p className="error" role="alert">{erro}</p>}
           <button type="submit" disabled={loading}>{loading ? 'Redefinindo...' : 'Redefinir senha'}</button>

@@ -64,6 +64,7 @@
     "test:e2e:status-loja": "node scripts/e2e-status-loja.mjs",
     "test:e2e:master-dominios": "node scripts/e2e-master-dominios.mjs",
     "test:e2e:teste-integracoes": "node scripts/e2e-teste-integracoes.mjs",
+    "test:e2e:seguranca": "node scripts/e2e-seguranca.mjs",
     "test:e2e:ifood-importar": "node scripts/e2e-ifood-importar.mjs"
   },
   "dependencies": {
@@ -74,7 +75,7 @@
     "express-async-errors": "^3.1.1",
     "helmet": "6.2.0",
     "jsonwebtoken": "^9.0.2",
-    "nodemailer": "^6.10.1",
+    "nodemailer": "~9.0.6",
     "pg": "8.11.3",
     "pg-copy-streams": "^7.0.0",
     "qrcode": "^1.5.4"

@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const pool = require('../db/pool');
 const { areasEfetivas, MATRIX } = require('./permissions');
@@ -22,6 +23,8 @@ async function iFoodEmTeste(db, tenantId, { tipo, id }) {
   return rows.length > 0;
 }
 
+const hashDoToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+
 // Valida o token e recarrega o usuario do banco a cada requisicao: assim um usuario
 // desativado perde o acesso na hora, e mudancas de perfil/local valem sem novo login.
 // O usuario e SEMPRE lido da PRODUCAO (fonte de verdade de login, ativo/inativo e permissoes), mesmo em modo teste;
@@ -45,13 +48,17 @@ async function authRequired(req, res, next) {
 
   const prod = pool.producao;
   const { rows } = await prod.query(
-    `SELECT id, tenant_id, perfil, location_id, ativo, permissoes, sessoes_validas_desde FROM users WHERE id = $1`,
-    [payload.sub]
+    `SELECT id, tenant_id, perfil, location_id, ativo, permissoes, sessoes_validas_desde,
+            EXISTS(SELECT 1 FROM sessoes_encerradas WHERE token_hash = $2) AS encerrada
+       FROM users WHERE id = $1`,
+    [payload.sub, hashDoToken(token)]
   );
   const user = rows[0];
   if (!user || !user.ativo || user.tenant_id !== payload.tenantId) {
     return res.status(401).json({ erro: 'Usuário inativo ou inexistente' });
   }
+  // "Sair": este token foi encerrado no servidor.
+  if (user.encerrada) return res.status(401).json({ erro: 'Sessão encerrada: entre novamente' });
   marcarAcesso(user.id); // ultimo acesso (no maximo 1x/min por usuario; nao bloqueia)
   // Encerrar sessoes: tokens emitidos antes de sessoes_validas_desde deixam de valer (comparacao em segundos inteiros).
   if (user.sessoes_validas_desde && payload.iat < Math.floor(new Date(user.sessoes_validas_desde).getTime() / 1000)) {
@@ -187,4 +194,4 @@ async function authOuMfaConfigurar(req, res, next) {
   return next();
 }
 
-module.exports = { authRequired, authOuMfaConfigurar };
+module.exports = { authRequired, authOuMfaConfigurar, hashDoToken };

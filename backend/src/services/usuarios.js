@@ -83,12 +83,22 @@ async function gravarLojasAdicionais(client, tenantId, userId, ids) {
 // opcoes: { tenantId, nome, email, senha, perfil, location_id, location_ids, permissoes (ja normalizadas),
 //           deveTrocarSenha, exigirLoja (perfis que nao sao Administrador precisam de ao menos uma loja),
 //           auditoria: { tenantId, usuarioId, acao, detalhes } }
+// Senha minima: 8 caracteres (12 para o Master), sem ser so repeticao/sequencia ou uma das senhas mais usadas.
+// Vale para senhas NOVAS; quem ja tem senha mais curta continua entrando ate trocar.
+const SENHAS_COMUNS = new Set(['12345678', '123456789', '1234567890', 'password', 'senha123', 'senha1234', 'qwerty123', 'abc12345', 'admin123', 'mudar123', '11111111', '00000000', 'iloveyou', 'brasil123', 'girostock', 'girostock1', 'calutec123']);
+function validarSenha(senha, perfil) {
+  const s = String(senha || '');
+  const min = perfil === 'Master' ? 12 : 8;
+  if (s.length < min) throw new HttpError(400, `a senha deve ter no mínimo ${min} caracteres`);
+  if (SENHAS_COMUNS.has(s.toLowerCase()) || /^(.)\1+$/.test(s)) throw new HttpError(400, 'senha muito fácil de adivinhar: escolha outra');
+}
+
 async function criarUsuario(db, opcoes) {
   const { tenantId, nome, email, senha, perfil, location_id: locationId, permissoes, deveTrocarSenha, exigirLoja, auditoria, totpExigido } = opcoes;
   if (perfil === 'Master') throw new HttpError(403, 'o perfil Master só pode ser criado por script');
   if (!nome || !email || !senha || !perfil) throw new HttpError(400, 'nome, email, senha e perfil são obrigatórios');
   if (!isValidEmail(email)) throw new HttpError(400, 'email inválido');
-  if (String(senha).length < 6) throw new HttpError(400, 'senha deve ter no mínimo 6 caracteres');
+  validarSenha(senha, perfil);
   if (!PERFIS.includes(perfil)) throw new HttpError(400, 'perfil inválido');
 
   if (locationId) await getOwnedLocation(db, locationId, tenantId);
@@ -119,4 +129,4 @@ async function criarUsuario(db, opcoes) {
   return { ...rows[0], location_ids: extras };
 }
 
-module.exports = { checarEscalada, garantirOutroAdmin, PERFIS, validarNovoEmail, criarUsuario, lojasAdicionais, gravarLojasAdicionais, resetarDoisFatores };
+module.exports = { checarEscalada, garantirOutroAdmin, PERFIS, validarNovoEmail, criarUsuario, lojasAdicionais, gravarLojasAdicionais, resetarDoisFatores, validarSenha };

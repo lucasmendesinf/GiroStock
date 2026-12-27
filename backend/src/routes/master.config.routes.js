@@ -17,6 +17,7 @@ const whatsapp = require('../integracoes/whatsapp');
 const codigoLogin = require('../services/codigoLogin');
 const guardadas = require('../services/credenciaisDelivery');
 const geocodificacao = require('../services/geocodificacao');
+const { exigirCodigoRecente: comCodigo } = require('../middleware/codigoRecente');
 
 // Painel Master, fase 3: backups e dados, manutencao segura, configuracoes globais (aviso, manutencao, parametros, planos).
 // Segredos (senhas, chaves, DATABASE_URL*) nunca saem daqui: so "configurado / nao configurado".
@@ -50,7 +51,7 @@ router.post('/master/backups', async (req, res) => {
   res.status(r.status === 'concluido' ? 201 : 500).json({ backup: { id: r.id, status: r.status, arquivo: r.arquivo, tamanho_bytes: r.tamanho_bytes, erro: r.erro } });
 });
 
-router.get('/master/backups/:id/download', async (req, res) => {
+router.get('/master/backups/:id/download', comCodigo, async (req, res) => {
   if (!isUuid(req.params.id)) throw new HttpError(400, 'backup inválido');
   const { backup: b, arquivo } = await backup.arquivoVerificado(req.params.id);
   await audit(req, 'master_backup_baixar', 'backups', b.id, { arquivo: b.arquivo });
@@ -74,11 +75,11 @@ router.post('/master/backups/:id/restaurar-teste', async (req, res) => {
 });
 
 // ---------------------------------------------------------------- Exportar dados de uma empresa
-router.post('/master/empresas/:id/exportar', async (req, res) => {
+router.post('/master/empresas/:id/exportar', comCodigo, async (req, res) => {
   if (!isUuid(req.params.id)) throw new HttpError(400, 'empresa inválida');
   res.status(201).json(await exportarEmpresa(req.params.id, { usuarioId: req.user.id, tenantMaster: await tenantMaster() }));
 });
-router.get('/master/exportacoes/:arquivo', async (req, res) => {
+router.get('/master/exportacoes/:arquivo', comCodigo, async (req, res) => {
   const p = caminhoDaExportacao(req.params.arquivo);
   res.download(p, req.params.arquivo);
 });
@@ -146,12 +147,12 @@ router.get('/master/config/integracoes', async (req, res) => {
 router.get('/master/config/delivery', async (req, res) => {
   res.json(await guardadas.resumo());
 });
-router.put('/master/config/delivery/:slot', async (req, res) => {
+router.put('/master/config/delivery/:slot', comCodigo, async (req, res) => {
   const r = await guardadas.salvar(req.params.slot, req.body || {}, req.user.id);
   await audit(req, 'master_config_delivery_salvar', 'integracao', null, { slot: req.params.slot, segredo_novo: !!String((req.body || {}).client_secret || '').trim() });
   res.json(r);
 });
-router.delete('/master/config/delivery/:slot', async (req, res) => {
+router.delete('/master/config/delivery/:slot', comCodigo, async (req, res) => {
   const r = await guardadas.remover(req.params.slot, req.user.id);
   await audit(req, 'master_config_delivery_remover', 'integracao', null, { slot: req.params.slot });
   res.json(r);
@@ -160,14 +161,14 @@ router.get('/master/config/smsmais', async (req, res) => {
   const cfg = await codigoLogin.configuracaoSmsMais();
   res.json({ configurado: cfg.segredoSalvo, ativo: cfg.ativo && !!cfg.token, erro_criptografia: cfg.segredoSalvo && !cfg.token, criptografia_disponivel: cfg.criptografiaDisponivel });
 });
-router.put('/master/config/smsmais', async (req, res) => {
+router.put('/master/config/smsmais', comCodigo, async (req, res) => {
   const b = req.body || {};
   if (b.ativo !== undefined && typeof b.ativo !== 'boolean') throw new HttpError(400, 'ativo deve ser verdadeiro ou falso');
   const r = await codigoLogin.salvarConfiguracaoSmsMais({ token: b.token, ativo: b.ativo }, req.user.id);
   await audit(req, 'master_config_smsmais_salvar', 'integracao', null, { integracao: 'smsmais', ativo: r.ativo, token_novo: !!String(b.token || '').trim() });
   res.json(r);
 });
-router.delete('/master/config/smsmais', async (req, res) => {
+router.delete('/master/config/smsmais', comCodigo, async (req, res) => {
   const r = await codigoLogin.removerConfiguracaoSmsMais(req.user.id);
   await audit(req, 'master_config_smsmais_remover', 'integracao', null, { integracao: 'smsmais' });
   res.json(r);

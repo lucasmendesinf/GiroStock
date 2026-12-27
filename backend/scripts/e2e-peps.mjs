@@ -32,7 +32,8 @@ async function novaEmpresa(rotulo, metodo) {
   const r = await api('POST', '/master/empresas', { nome: `E2E PEPS ${rotulo} ${SUF}`, plano: 'completo', loja_nome: 'Loja 1', metodo_custo: metodo, admin: { nome: `Admin ${rotulo}`, email } }, MAS);
   const lg = await api('POST', '/auth/login', { email, senha: r.j.senha_temporaria });
   const nova = rnd();
-  await api('POST', '/auth/change-password', { senha_atual: r.j.senha_temporaria, nova_senha: nova }, lg.j.token);
+  const trocou = await api('POST', '/auth/change-password', { senha_atual: r.j.senha_temporaria, nova_senha: nova }, lg.j.token);
+  if (trocou.j && trocou.j.token) lg.j.token = trocou.j.token; // a troca de senha devolve um token novo (as sessoes antigas caem)
   const tok = (await api('POST', '/auth/login', { email, senha: nova })).j.token;
   const L1 = (await db.query('SELECT id FROM locations WHERE tenant_id = $1', [r.j.empresa.id])).rows[0].id;
   const L2 = (await api('POST', '/locations', { nome: 'Loja 2' }, tok)).j.id;

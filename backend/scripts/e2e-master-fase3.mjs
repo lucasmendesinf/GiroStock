@@ -73,7 +73,8 @@ async function novaEmpresa(rotulo, plano = 'completo') {
   const senhaTemp = r.j.senha_temporaria;
   const lg = await login(email(rotulo.toLowerCase()), senhaTemp);
   const nova = rnd();
-  await api('POST', '/auth/change-password', { senha_atual: senhaTemp, nova_senha: nova }, lg.j.token);
+  const trocou = await api('POST', '/auth/change-password', { senha_atual: senhaTemp, nova_senha: nova }, lg.j.token);
+  if (trocou.j && trocou.j.token) lg.j.token = trocou.j.token; // a troca de senha devolve um token novo (as sessoes antigas caem)
   return { id: r.j.empresa.id, nome: r.j.empresa.nome, token: lg.j.token, senha: nova, email: email(rotulo.toLowerCase()) };
 }
 const A = await novaEmpresa('Alfa');

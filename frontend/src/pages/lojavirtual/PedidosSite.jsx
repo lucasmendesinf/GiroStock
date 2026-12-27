@@ -29,8 +29,14 @@ const pagamentoTexto = (pg, tipo) => (pg.tipo === 'online'
   ? (pg.metodo === 'mercado_livre' ? METODO.mercado_livre : `${METODO[pg.metodo] || pg.metodo} pelo site · ${SIT_PAG[pg.situacao] || pg.situacao}`)
   : `${NA_LOJA[pg.forma] || pg.forma || 'A combinar'} na ${tipo === 'entrega' ? 'entrega' : 'retirada'}${pg.pago ? ' · pago' : ''}`);
 
+// Pode entrar no lote "Faturar e gerar etiquetas": envio, pago, antes de sair (Full: o Mercado Livre envia).
+const podeLote = (p) => p.tipo === 'entrega' && ['novo', 'em_preparo', 'pronto'].includes(p.status) && p.situacao !== 'aguardando_pagamento'
+  && !(p.ml && p.ml.logistica === 'fulfillment');
+
 export default function PedidosSite({ config, onMudou }) {
   const toast = useToast();
+  const [marcados, setMarcados] = useState(() => new Set());
+  const [lote, setLote] = useState(null); // ids escolhidos para o lote (abre a janela)
   const [filtro, setFiltro] = useState('abertos');
   const [canal, setCanal] = useState('');
   const [busca, setBusca] = useState('');
@@ -76,16 +82,29 @@ export default function PedidosSite({ config, onMudou }) {
         </select>
       </div>
       <input type="search" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar por nº, cliente, telefone ou rastreio" aria-label="Buscar pedido" style={{ width: '100%' }} />
+      {dados && dados.pedidos.some(podeLote) && (
+        <div className="lote-barra">
+          <button type="button" className="btn-link" onClick={() => setMarcados(new Set(dados.pedidos.filter(podeLote).map((p) => p.id)))}>Selecionar todos prontos para embalar</button>
+          {marcados.size > 0 && <button type="button" className="btn-link" onClick={() => setMarcados(new Set())}>Limpar seleção</button>}
+          <button type="button" className="btn-primario" disabled={!marcados.size} onClick={() => setLote([...marcados])}>
+            Faturar e gerar etiquetas{marcados.size ? ` (${marcados.size})` : ''}
+          </button>
+        </div>
+      )}
       {!dados ? <p className="muted">Carregando…</p> : dados.pedidos.length === 0 ? <Vazio>Nenhum pedido {busca ? 'encontrado' : 'nesta situação'}.</Vazio> : (
         <div className="tabela-wrap" style={{ marginTop: 10 }}>
           <table className="tabela-cartoes">
-            <thead><tr><th>Pedido</th><th>Cliente</th><th>Entrega</th><th className="num">Total</th><th>Pagamento</th><th>Situação</th><th /></tr></thead>
+            <thead><tr><th style={{ width: 34 }} aria-label="Selecionar" /><th>Pedido</th><th>Cliente</th><th>Entrega</th><th className="num">Total</th><th>Pagamento</th><th>Situação</th><th /></tr></thead>
             <tbody>
               {dados.pedidos.map((p) => (
                 <tr key={p.id} className="linha-clicavel" onClick={() => setAberto(p.id)}>
+                  <td onClick={(e) => e.stopPropagation()}>
+                    {podeLote(p) && <input type="checkbox" aria-label={`Selecionar pedido nº ${p.numero}`} checked={marcados.has(p.id)}
+                      onChange={(e) => setMarcados((m) => { const n = new Set(m); if (e.target.checked) n.add(p.id); else n.delete(p.id); return n; })} />}
+                  </td>
                   <td><b>nº {p.numero}</b>{p.canal === 'mercado_livre' && <span className="canal-ml">Mercado Livre</span>}<div className="celula-sub">{dataHora(p.criado_em)}</div></td>
                   <td>{p.cliente_nome}<div className="celula-sub">{fmtTel(p.cliente_telefone)}</div></td>
-                  <td>{p.tipo === 'entrega' ? (p.frete ? p.frete.servico : p.ml ? `Mercado Envios${p.ml.envio_status_nome ? ` · ${p.ml.envio_status_nome}` : ''}` : 'Entrega da loja') : 'Retirada'}<div className="celula-sub">{p.itens} {p.itens === 1 ? 'item' : 'itens'}{p.frete && p.frete.etiqueta ? ' · etiqueta ok' : ''}</div></td>
+                  <td>{p.tipo === 'entrega' ? (p.frete ? p.frete.servico : p.ml && p.ml.mercado_envios ? `Mercado Envios${p.ml.envio_status_nome ? ` · ${p.ml.envio_status_nome}` : ''}` : p.ml ? 'Envio pela loja (Melhor Envio)' : 'Entrega da loja') : 'Retirada'}<div className="celula-sub">{p.itens} {p.itens === 1 ? 'item' : 'itens'}{p.frete && p.frete.etiqueta ? ' · etiqueta ok' : ''}</div></td>
                   <td className="num">{brl(p.total)}</td>
                   <td>{pagamentoTexto(p.pagamento, p.tipo)}</td>
                   <td><span className={`ped-pill ${COR[p.situacao] || ''}`}>{p.situacao_nome}</span>{p.rastreio && p.rastreio.codigo && <div className="celula-sub">{p.rastreio.codigo}</div>}</td>
@@ -96,6 +115,7 @@ export default function PedidosSite({ config, onMudou }) {
           </table>
         </div>
       )}
+      {lote && <LoteEtiquetas ids={lote} onClose={() => setLote(null)} onFeito={() => { setMarcados(new Set()); mudou(); }} />}
       {aberto && <DetalhePedido id={aberto} config={config} onClose={() => setAberto(null)} onMudou={mudou} />}
     </div>
   );
@@ -164,7 +184,7 @@ function VendaMl({ p }) {
         {m.nota_enviada_em ? <div className="celula-sub texto-ok">XML da NF-e enviado ao Mercado Livre</div> : m.nota_erro ? <div className="celula-sub texto-erro">XML não enviado: {m.nota_erro}</div> : null}
         {p.status !== 'cancelado' && p.status !== 'finalizado' && <div className="celula-sub">Cancelamento é feito no Mercado Livre; o GiroStock acompanha sozinho.</div>}
       </div>
-      {m.envio && m.logistica !== 'fulfillment' && !['cancelado'].includes(p.situacao) && <button type="button" onClick={etiqueta}>Etiqueta do Mercado Envios</button>}
+      {m.mercado_envios && m.logistica !== 'fulfillment' && !['cancelado'].includes(p.situacao) && <button type="button" onClick={etiqueta}>Etiqueta do Mercado Envios</button>}
     </div>
   );
 }
@@ -370,6 +390,101 @@ function DetalhePedido({ id, config, onClose, onMudou }) {
           </ul>
         </details>
       </div>
+    </Modal>
+  );
+}
+
+// Lote: previa (o que acontece com cada pedido e o valor do Melhor Envio) -> confirma -> acompanha -> baixa o PDF.
+const FONTE_CURTA = { mercado_livre: 'Mercado Livre', melhor_envio: 'Melhor Envio', full: 'Full', nenhuma: '—' };
+const NOTA_TXT = { tem: 'já emitida', emitir: 'emitir agora', desligada: 'NF-e desligada' };
+function LoteEtiquetas({ ids, onClose, onFeito }) {
+  const toast = useToast();
+  const [prev, setPrev] = useState(null);
+  const [lote, setLote] = useState(null);
+  const [enviando, setEnviando] = useState(false);
+  useEffect(() => { api.post('/loja-virtual/lotes/previa', { pedidos: ids }).then(setPrev).catch((err) => { toast.erro(err); onClose(); }); }, [ids, toast, onClose]);
+  useEffect(() => {
+    if (!lote || lote.situacao !== 'processando') return undefined;
+    const t = setTimeout(() => api.get(`/loja-virtual/lotes/${lote.id}`).then((l) => { setLote(l); if (l.situacao !== 'processando') onFeito(); }).catch((err) => toast.erro(err)), 1500);
+    return () => clearTimeout(t);
+  }, [lote, toast, onFeito]);
+
+  async function gerar() {
+    setEnviando(true);
+    try { setLote(await api.post('/loja-virtual/lotes', { pedidos: ids, valor_confirmado: prev.total_melhor_envio })); } catch (err) { toast.erro(err); } finally { setEnviando(false); }
+  }
+  async function baixar() {
+    try {
+      const res = await fetch(`/api/loja-virtual/lotes/${lote.id}/pdf`, { headers: { Authorization: `Bearer ${localStorage.getItem('girostock_token')}` } });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).erro || 'não foi possível baixar o PDF');
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a'); a.href = url; a.download = `etiquetas-e-notas-${new Date().toISOString().slice(0, 10)}.pdf`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) { toast.erro(err); }
+  }
+
+  const linhas = lote ? lote.pedidos : prev ? prev.pedidos : [];
+  return (
+    <Modal titulo="Faturar e gerar etiquetas" onClose={onClose} largura="extra">
+      {!prev ? <p className="muted">Conferindo os pedidos…</p> : (
+        <div className="form-stack">
+          {!lote && (
+            <p className="muted" style={{ margin: 0 }}>
+              Emite a NF-e de quem ainda não tem, pega a etiqueta no lugar certo de cada pedido e junta tudo num PDF: a etiqueta e, logo depois, o DANFE de cada caixa.
+            </p>
+          )}
+          <div className="tabela-wrap">
+            <table className="tabela-cartoes lote-tabela">
+              <thead><tr><th>Pedido</th><th>Nota</th><th>Etiqueta</th><th className="num">Melhor Envio</th><th>Situação</th></tr></thead>
+              <tbody>
+                {linhas.map((l) => {
+                  const pv = prev.pedidos.find((x) => x.id === l.id) || {};
+                  const sit = lote ? l.situacao : pv.problema ? 'problema' : 'pronto_para_gerar';
+                  return (
+                    <tr key={l.id}>
+                      <td><b>nº {l.numero}</b>{l.canal === 'mercado_livre' && <span className="canal-ml">Mercado Livre</span>}<div className="celula-sub">{pv.cliente}</div></td>
+                      <td>{lote && l.nota ? `nº ${l.nota}` : NOTA_TXT[pv.nota] || '—'}</td>
+                      <td>{FONTE_CURTA[pv.etiqueta] || '—'}{pv.servico && <div className="celula-sub">{pv.servico}</div>}{pv.ja_tem_etiqueta && <div className="celula-sub">já comprada</div>}</td>
+                      <td className="num">{pv.custo ? brl(pv.custo) : '—'}</td>
+                      <td>
+                        {sit === 'problema' ? <span className="texto-erro">{l.problema || pv.problema}</span>
+                          : sit === 'pronto' ? <span className="ped-pill ok">Pronto</span>
+                            : sit === 'gerando' ? <span className="ped-pill warn">Gerando…</span>
+                              : sit === 'aguardando' ? <span className="muted">Na fila</span> : <span className="muted">Vai gerar</span>}
+                        {l.aviso && <div className="celula-sub">{l.aviso}</div>}
+                        {l.link_etiqueta && <div className="celula-sub"><a href={l.link_etiqueta} target="_blank" rel="noreferrer">abrir etiqueta do Melhor Envio</a></div>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {!lote ? (
+            <>
+              {prev.total_melhor_envio > 0 && (
+                <div className="aviso-box">Etiquetas do Melhor Envio: <b>{brl(prev.total_melhor_envio)}</b> saem do saldo da conta do Melhor Envio (valor da cotação; pode variar centavos).</div>
+              )}
+              <div className="botoes-linha" style={{ justifyContent: 'flex-end' }}>
+                <button type="button" onClick={onClose}>Voltar</button>
+                <button type="button" className="btn-primario" disabled={enviando || !prev.prontos} onClick={gerar}>
+                  {prev.total_melhor_envio > 0 ? `Confirmar ${brl(prev.total_melhor_envio)} e gerar` : 'Gerar'} ({prev.prontos} {prev.prontos === 1 ? 'pedido' : 'pedidos'})
+                </button>
+              </div>
+            </>
+          ) : lote.situacao === 'processando' ? (
+            <p className="muted" style={{ margin: 0 }}>Gerando… {lote.prontos} de {lote.prontos + lote.faltam} prontos. Pode deixar esta janela aberta.</p>
+          ) : (
+            <div className="botoes-linha" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>{lote.prontos} {lote.prontos === 1 ? 'pedido pronto' : 'pedidos prontos'}{lote.com_problema ? ` · ${lote.com_problema} com problema (corrija e gere de novo)` : ''}{lote.situacao === 'interrompido' ? ' · interrompido: gere de novo' : ''}</span>
+              <span className="botoes-linha">
+                <button type="button" onClick={onClose}>Fechar</button>
+                {lote.tem_pdf && <button type="button" className="btn-primario" onClick={baixar}>Baixar PDF ({lote.paginas} {lote.paginas === 1 ? 'página' : 'páginas'})</button>}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
     </Modal>
   );
 }

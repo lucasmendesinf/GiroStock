@@ -167,6 +167,6 @@ async function comprarEtiqueta(dbc, loja, o, opcoes = {}) {
 }
 
 module.exports = {
-  envioDisponivel, entregaLocalNaCidade, opcoesDeEnvio, produtosParaCotar, normalizarRemetente, normalizarPadrao, pendenciasEnvio,
+  envioDisponivel, entregaLocalNaCidade, opcoesDeEnvio, produtosParaCotar, cotarNaTransportadora, normalizarRemetente, normalizarPadrao, pendenciasEnvio,
   comprarEtiqueta, simularPadrao, cfgMe, cifrar, soDigitos, me,
 };

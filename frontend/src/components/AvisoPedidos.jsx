@@ -12,7 +12,7 @@ import { destravarSom, somLiberado, tocarSomPedido } from '../utils/somPedidos';
 const INTERVALO_MS = 10000;
 const REPETIR_MS = 30000;
 const CHAVE_DISPENSADOS = 'girostock_avisos_dispensados';
-const NOME = { ifood: 'iFood', '99food': '99Food', loja_virtual: 'Loja virtual' };
+const NOME = { ifood: 'iFood', '99food': '99Food', loja_virtual: 'Loja virtual', mercado_livre: 'Mercado Livre' };
 const ORDEM_SOM = ['ifood', '99food', 'loja_virtual'];
 
 function lerDispensados() {
@@ -159,7 +159,7 @@ export default function AvisoPedidos() {
           <span className="aviso-pedido-icone" aria-hidden="true">{p.origem === 'ifood' ? 'iF' : p.origem === '99food' ? '99' : '🛍'}</span>
           <button type="button" className="aviso-pedido-corpo" onClick={() => abrir(p)}>
             <span className="aviso-pedido-topo">
-              <b>{p.pendencia === 'vinculo' ? '⚠ Item sem vínculo' : p.pendencia === 'erro' ? '⚠ Pedido com erro' : 'Novo pedido'} · {NOME[p.origem]}{p.do_site ? ' (site)' : ''}</b>
+              <b>{p.pendencia === 'vinculo' ? '⚠ Item sem vínculo' : p.pendencia === 'erro' ? '⚠ Pedido com erro' : 'Novo pedido'} · {NOME[p.origem]}{p.do_site && p.origem !== 'mercado_livre' ? ' (site)' : ''}</b>
               <small>{quandoChegou(p.criado_em, agora)}</small>
             </span>
             {p.pendencia && <span className="aviso-pedido-linha aviso-pedido-alerta">Ainda não entrou: vincule o item ao produto. {NOME[p.origem]} cancela se ninguém aceitar em poucos minutos.</span>}

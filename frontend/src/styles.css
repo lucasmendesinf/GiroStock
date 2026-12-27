@@ -2301,3 +2301,10 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .fat-canal-nome { flex: 1; min-width: 0; }
 .fat-canal select { width: 280px; max-width: 100%; }
 @media (max-width: 640px) { .fat-canal { flex-direction: column; align-items: stretch; } .fat-canal select { width: 100%; } }
+/* Pedidos do site: lote "Faturar e gerar etiquetas" */
+.lote-barra { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: flex-end; margin: 8px 0 2px; }
+.aviso-box { border: 1px solid var(--line); border-left: 3px solid var(--warn, #e0a030); border-radius: 8px; padding: 10px 12px; }
+.lote-tabela td { vertical-align: top; }
+.fat-canal-regras { display: flex; gap: 12px; flex-wrap: wrap; }
+.fat-rotulo { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+@media (max-width: 640px) { .fat-canal-regras { flex-direction: column; } }

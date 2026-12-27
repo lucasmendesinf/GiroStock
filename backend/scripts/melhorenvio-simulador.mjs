@@ -15,6 +15,15 @@
 //   GET  /_sim/envios | /_sim/cotacoes
 import http from 'node:http';
 
+import { createRequire } from 'node:module';
+const { PDFDocument, StandardFonts } = createRequire(import.meta.url)('pdf-lib');
+// PDF de verdade (uma pagina 10x15 cm com o texto), para o GiroStock juntar no lote
+async function pdfSimulado(texto) {
+  const d = await PDFDocument.create(); const pg = d.addPage([283, 425]); const f = await d.embedFont(StandardFonts.Helvetica);
+  pg.drawText(texto, { x: 20, y: 380, size: 12, font: f });
+  return Buffer.from(await d.save());
+}
+
 const PORTA = Number(process.env.SIM_PORT || 4996);
 const SERVICOS = [
   { id: 1, name: 'PAC', company: { id: 1, name: 'Correios', picture: 'https://www.melhorenvio.com.br/images/shipping-companies/correios.png' }, base: 15, kg: 6, dias: 6 },
@@ -93,6 +102,12 @@ const servidor = http.createServer(async (req, res) => {
     if (m[2] === 'postar') { e.status = 'posted'; e.postado = new Date().toISOString(); if (!e.tracking) e.tracking = `JD${String(seq++).padStart(12, '0')}`; }
     else { e.status = 'delivered'; e.entregue = new Date().toISOString(); }
     return responder(res, 200, e);
+  }
+  const imp = /^\/imprimir\/([^/]+)$/.exec(p);
+  if (imp && req.method === 'GET') {
+    if (!tokenDe(req)) return responder(res, 401, { message: 'Unauthenticated.' });
+    res.writeHead(200, { 'content-type': 'application/pdf' });
+    return res.end(await pdfSimulado(`Etiqueta Melhor Envio ${imp[1]}`));
   }
   if (!p.startsWith('/api/v2/')) return responder(res, 404, { message: 'rota desconhecida' });
   const token = tokenDe(req);

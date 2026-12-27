@@ -18,6 +18,15 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 
+import { createRequire } from 'node:module';
+const { PDFDocument, StandardFonts } = createRequire(import.meta.url)('pdf-lib');
+// PDF de verdade (uma pagina 10x15 cm com o texto), para o GiroStock juntar no lote
+async function pdfSimulado(texto) {
+  const d = await PDFDocument.create(); const pg = d.addPage([283, 425]); const f = await d.embedFont(StandardFonts.Helvetica);
+  pg.drawText(texto, { x: 20, y: 380, size: 12, font: f });
+  return Buffer.from(await d.save());
+}
+
 const PORTA = Number(process.env.SIM_PORT || 4994);
 const USUARIO = { id: 900001, nickname: 'LOJA_TESTE_GIRO', email: 'loja.teste@mercadolivre.sim', site_id: 'MLB' };
 let estado;
@@ -115,7 +124,9 @@ http.createServer(async (req, res) => {
     const cep = String(b.cep || '20040002');
     const cidade = CEPS[cep] || { localidade: 'Rio de Janeiro', uf: 'RJ' };
     estado.envios.set(String(envioId), {
-      id: envioId, order_id: pedidoId, status: 'ready_to_ship', substatus: 'invoice_pending', logistic_type: 'drop_off', tracking_number: null,
+      // b.modo: 'me1' (envio por conta do vendedor) ou 'full'; padrao Mercado Envios (agencia)
+      id: envioId, order_id: pedidoId, status: 'ready_to_ship', substatus: b.modo === 'me1' ? null : 'invoice_pending', mode: b.modo === 'me1' ? 'me1' : 'me2',
+      logistic_type: b.modo === 'full' ? 'fulfillment' : b.modo === 'me1' ? 'default' : 'drop_off', tracking_number: null,
       receiver_address: { receiver_name: 'Marina Compradora', receiver_phone: '21988887777', street_name: 'Rua do Ouvidor', street_number: '50', comment: 'Apto 101',
         zip_code: cep, city: { name: cidade.localidade }, state: { id: `BR-${cidade.uf}`, name: cidade.uf }, neighborhood: { name: 'Centro' } },
       shipping_option: { name: 'Padrão', cost: 0, list_cost: b.frete_vendedor ? Number(b.frete_vendedor) : 0 },
@@ -195,8 +206,9 @@ http.createServer(async (req, res) => {
     const e = estado.envios.get(String(q.shipment_ids));
     if (!e) return responder(res, 404, { message: 'shipment not found' });
     if (e.substatus === 'invoice_pending') return responder(res, 400, { message: 'invoice pending', cause: [{ code: 'shipment.invoice.pending', message: 'Invoice pending for this shipment' }] });
+    if (e.mode === 'me1' || e.logistic_type === 'fulfillment') return responder(res, 400, { message: 'label not available for this shipment' });
     res.writeHead(200, { 'content-type': 'application/pdf' });
-    return res.end(Buffer.from(`%PDF-1.4\n% etiqueta simulada do envio ${e.id}\n%%EOF\n`));
+    return res.end(await pdfSimulado(`Etiqueta Mercado Envios ${e.id}`));
   }
   m = /^\/packs\/(\d+)\/fiscal_documents$/.exec(p);
   if (m && req.method === 'POST') {

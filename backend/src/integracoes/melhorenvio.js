@@ -123,6 +123,16 @@ async function linkEtiqueta(cfg, id) {
   return r.url;
 }
 
+// PDF da etiqueta (link de impressao). O token so vai para o proprio Melhor Envio. Devolve Buffer, ou null se o link
+// nao entregar um PDF (o painel mostra o link para abrir).
+async function pdfEtiqueta(cfg, url) {
+  const u = new URL(url);
+  const doMe = u.origin === new URL(base(cfg.sandbox)).origin;
+  const r = await requisicao('GET', url, { headers: { ...(doMe ? { authorization: `Bearer ${cfg.token}` } : {}), accept: 'application/pdf', 'user-agent': agente() }, bruto: true, timeoutMs: 30000 });
+  if (r.status < 200 || r.status >= 300 || !Buffer.isBuffer(r.corpo) || r.corpo.slice(0, 5).toString() !== '%PDF-') return null;
+  return r.corpo;
+}
+
 // Situacao das etiquetas: { [id]: { status, codigo, codigo_me, postado_em, entregue_em } }
 async function rastrear(cfg, ids) {
   const r = await chamar(cfg, 'POST', '/me/shipment/tracking', { contexto: 'rastrear', json: { orders: ids } });
@@ -145,4 +155,4 @@ async function cancelarEtiqueta(cfg, id, motivo) {
 // Pagina publica de rastreio (funciona para Correios, Jadlog e as demais).
 const urlRastreio = (codigo) => (codigo ? `https://www.melhorrastreio.com.br/rastreio/${encodeURIComponent(codigo)}` : null);
 
-module.exports = { conta, servicos, cotar, comprarEtiqueta, linkEtiqueta, rastrear, cancelarEtiqueta, urlRastreio };
+module.exports = { pdfEtiqueta, conta, servicos, cotar, comprarEtiqueta, linkEtiqueta, rastrear, cancelarEtiqueta, urlRastreio };

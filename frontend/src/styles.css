@@ -2271,6 +2271,22 @@ table.tabela-cartoes tr.nf-linha-pendente td:first-child { box-shadow: inset 4px
 .ifood-imp-acao select { width: 100%; min-width: 0; }
 .ifood-card-tabela .celula-sub { display: block; }
 .ifood-imp-resultado { display: flex; flex-direction: column; gap: 6px; }
+.ifood-adic-lista { display: flex; flex-direction: column; gap: 12px; max-height: 52vh; overflow: auto; padding-right: 2px; }
+.ifood-adic-grupo { border: 1px solid var(--borda, rgba(127,127,127,.25)); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.ifood-adic-grupo.ignorado { opacity: .65; }
+.ifood-adic-grupo > header { display: grid; grid-template-columns: 1fr minmax(220px, 280px); gap: 10px; align-items: start; }
+.ifood-adic-grupo .celula-sub { display: block; }
+.ifood-adic-baixa { display: flex; gap: 6px; align-items: center; }
+.ifood-adic-grupo table { width: 100%; table-layout: fixed; }
+.ifood-adic-grupo td { overflow-wrap: anywhere; }
+.ifood-adic-baixa select { flex: 1 1 auto; min-width: 0; width: auto; }
+.ifood-adic-qtd { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; white-space: nowrap; margin: 0; }
+.ifood-adic-qtd input { width: 72px; flex: 0 0 72px; }
+.ifood-adic-grupo .ped-pill { white-space: nowrap; }
+.ifood-adic-check { align-items: flex-start; }
+.ifood-adic-check .celula-sub { display: block; }
+.ifood-adic-qtd input.campo-erro { border-color: var(--err); }
+@media (max-width: 640px) { .ifood-adic-grupo > header { grid-template-columns: 1fr; } .ifood-adic-baixa { flex-wrap: wrap; } }
 .rs-caixa { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 12px 14px; border: 1px dashed var(--gold, #d4af37); border-radius: 12px; }
 .rs-caixa > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 260px; }
 .rs-aberta { flex-direction: column; align-items: stretch; border-style: solid; }

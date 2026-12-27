@@ -167,6 +167,14 @@ router.post('/integracoes/:id/cardapio/importar', configuracoes, async (req, res
   const integ = await integracaoIfood(req);
   res.json(await ifood.importarCardapio(req.user, integ, (req.body || {}).itens));
 });
+// adicionais (grupos de complementos) dos itens do iFood -> grupos de complementos do GiroStock
+router.get('/integracoes/:id/cardapio/adicionais', configuracoes, async (req, res) => {
+  res.json(await ifood.previaAdicionais(req.user, await integracaoIfood(req)));
+});
+router.post('/integracoes/:id/cardapio/adicionais', configuracoes, async (req, res) => {
+  const integ = await integracaoIfood(req);
+  res.json(await ifood.importarAdicionais(req.user, integ, req.body || {}));
+});
 
 // ---------- pedidos das plataformas que precisam de atencao ----------
 // Aguardando vinculo de itens ou com erro: a equipe vincula os itens (ou recusa na plataforma).

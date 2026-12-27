@@ -65,7 +65,8 @@
     "test:e2e:master-dominios": "node scripts/e2e-master-dominios.mjs",
     "test:e2e:teste-integracoes": "node scripts/e2e-teste-integracoes.mjs",
     "test:e2e:seguranca": "node scripts/e2e-seguranca.mjs",
-    "test:e2e:ifood-importar": "node scripts/e2e-ifood-importar.mjs"
+    "test:e2e:ifood-importar": "node scripts/e2e-ifood-importar.mjs",
+    "test:e2e:ifood-adicionais": "node scripts/e2e-ifood-adicionais.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

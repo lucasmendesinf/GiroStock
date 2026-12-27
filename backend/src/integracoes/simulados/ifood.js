@@ -210,6 +210,8 @@ async function atender(metodo, endereco, headers = {}, corpo = {}) {
           itensSim.get(mer).set(i.externalCode || `__id:${itemId}`, {
             itemId, productId: id(), nome: i.name, descricao: i.description || '', preco: Number(i.price), status: i.status || 'AVAILABLE', categoryId: nova.id,
             imagePath: i.imagePath, imagem: !!i.imagePath, optionGroups: i.optionGroups || [], options: i.options || [],
+            // formato completo dos adicionais: grupos do produto principal (min/max) e os produtos das opcoes (nome)
+            limites: i.productOptionGroups || null, produtosOpcoes: i.optionProducts || [],
           });
         }
       }
@@ -446,6 +448,7 @@ async function atender(metodo, endereco, headers = {}, corpo = {}) {
         itensSim.get(mer).set(it.externalCode, {
           itemId: it.id, productId: prod.id, nome: prod.name, descricao: prod.description || '', preco: Number(it.price.value), status: it.status, categoryId: it.categoryId,
           imagem: !!prod.image || !!antes.imagem, imagePath: antes.imagePath, optionGroups: b.optionGroups, options: b.options,
+          limites: prod.optionGroups || null, produtosOpcoes: (b.products || []).slice(1),
         });
         acoes.push({ acao: 'cardapio_item', codigo: it.externalCode, em: new Date().toISOString() });
         return responder(200, { ok: true });
@@ -465,8 +468,8 @@ async function atender(metodo, endereco, headers = {}, corpo = {}) {
       const [codigo, x] = achado;
       const ext = codigo.startsWith('__id:') ? undefined : codigo;
       return responder(200, {
-        item: { id: x.itemId, type: 'DEFAULT', categoryId: x.categoryId, status: x.status, price: { value: x.preco }, externalCode: ext },
-        products: [{ id: x.productId, name: x.nome, description: x.descricao || '', externalCode: ext, imagePath: x.imagePath }],
+        item: { id: x.itemId, type: 'DEFAULT', categoryId: x.categoryId, status: x.status, price: { value: x.preco }, externalCode: ext, productId: x.productId },
+        products: [{ id: x.productId, name: x.nome, description: x.descricao || '', externalCode: ext, imagePath: x.imagePath, ...(x.limites ? { optionGroups: x.limites } : {}) }, ...(x.produtosOpcoes || [])],
         optionGroups: x.optionGroups || [], options: x.options || [],
       });
     }

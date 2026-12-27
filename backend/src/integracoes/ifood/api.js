@@ -216,6 +216,43 @@ async function itemCompleto(token, merchantId, itemId) {
     throw err;
   }
 }
+// Adicionais de um item no formato "flat" do catalogo v2: o produto principal (item.productId) lista os grupos que
+// oferece com minimo/maximo (products[].optionGroups [{ id, min, max }]); cada grupo (optionGroups[]) lista as opcoes
+// (optionIds); cada opcao (options[]) tem preco, status, codigo PDV e o produto dela (onde fica o nome).
+// Le com tolerancia (nome/codigo podem vir na opcao ou no produto dela; minimo/maximo no grupo).
+function adicionaisDoItem(flat) {
+  if (!flat || !flat.item) return [];
+  const prods = new Map((Array.isArray(flat.products) ? flat.products : []).filter((x) => x && x.id).map((x) => [x.id, x]));
+  const opcoes = new Map((Array.isArray(flat.options) ? flat.options : []).filter((x) => x && x.id).map((x) => [x.id, x]));
+  const grupos = (Array.isArray(flat.optionGroups) ? flat.optionGroups : []).filter((g) => g && g.id);
+  const principal = prods.get(flat.item.productId) || [...prods.values()].find((x) => Array.isArray(x.optionGroups)) || null;
+  const limites = new Map((principal && Array.isArray(principal.optionGroups) ? principal.optionGroups : []).map((x) => [x.id, x]));
+  const ordem = principal && Array.isArray(principal.optionGroups) ? principal.optionGroups.map((x) => x.id) : [];
+  const num = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+  return grupos
+    .filter((g) => ordem.length === 0 || limites.has(g.id))
+    .sort((a, b) => (ordem.indexOf(a.id) - ordem.indexOf(b.id)) || ((a.index || 0) - (b.index || 0)))
+    .map((g) => {
+      const lim = limites.get(g.id) || {};
+      const ids = Array.isArray(g.optionIds) ? g.optionIds : (Array.isArray(g.options) ? g.options.map((o) => (typeof o === 'string' ? o : o.id)) : []);
+      const minimo = num(lim.min ?? g.min) ?? 0;
+      const maximo = num(lim.max ?? g.max) ?? Math.max(1, ids.length);
+      return {
+        id: String(g.id), nome: String(g.name || 'Adicionais').trim().slice(0, 80), codigo: g.externalCode ? String(g.externalCode).toUpperCase() : null,
+        status: g.status || 'AVAILABLE', minimo: Math.max(0, Math.floor(minimo)), maximo: Math.max(1, Math.floor(maximo)),
+        opcoes: ids.map((oid) => opcoes.get(oid)).filter(Boolean).sort((a, b) => (a.index || 0) - (b.index || 0)).map((o) => {
+          const pr = prods.get(o.productId) || {};
+          const codigo = o.externalCode || pr.externalCode;
+          return {
+            id: String(o.id), nome: String(o.name || pr.name || 'Opção').trim().slice(0, 80), codigo: codigo ? String(codigo).toUpperCase() : null,
+            preco: Number(Number((o.price && o.price.value) ?? o.price ?? 0).toFixed(2)) || 0, status: o.status || 'AVAILABLE',
+          };
+        }),
+      };
+    })
+    .filter((g) => g.opcoes.length > 0);
+}
+
 // Cria ou substitui o item inteiro (idempotente pelos ids). corpo = { item, products, optionGroups, options }
 async function salvarItem(token, merchantId, corpo) {
   const r = await chamar('PUT', CAMINHOS.itens(merchantId), { token, json: corpo });
@@ -277,7 +314,7 @@ async function removerInterrupcao(token, merchantId, id) {
 module.exports = {
   statusDaLoja, interrupcoes, criarInterrupcao, removerInterrupcao,
   cotarEntrega, criarEntrega, motivosCancelarEntrega, cancelarEntrega, rastrearEntrega,
-  baixarImagem, itemCompleto, alterarDisponibilidade, catalogos, categorias, criarCategoria, salvarItem, alterarPrecos,
+  baixarImagem, itemCompleto, adicionaisDoItem, alterarDisponibilidade, catalogos, categorias, criarCategoria, salvarItem, alterarPrecos,
   AMBIENTES, configurado, centralizado, tokenDoApp, gerarCodigoVinculo, tokenPorCodigo, renovarToken, lojas, eventos, confirmarRecebimento, pedido,
   confirmar, iniciarPreparo, prontoParaRetirada, despachar, motivosCancelamento, solicitarCancelamento, responderDisputa, CAMINHOS,
 };

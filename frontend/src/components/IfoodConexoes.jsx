@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import { useConfirm, useToast } from '../context/UiContext.jsx';
 import { Field, Modal } from './ui.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { sugerirInsumos } from '../utils/sugerirInsumos.js';
 
 const ROTULO = {
   aguardando_codigo: ['warn', 'Aguardando autorização'], escolher_loja: ['warn', 'Escolher a loja do iFood'],
@@ -222,10 +223,12 @@ function CardapioModal({ integ, loja, onClose }) {
       <div className="form-stack">
         <div className="segmentado" role="tablist">
           <button type="button" role="tab" aria-selected={aba === 'importar'} className={aba === 'importar' ? 'ativo' : ''} onClick={() => setAba('importar')}>Trazer do iFood</button>
+          <button type="button" role="tab" aria-selected={aba === 'adicionais'} className={aba === 'adicionais' ? 'ativo' : ''} onClick={() => setAba('adicionais')}>Adicionais</button>
           <button type="button" role="tab" aria-selected={aba === 'produtos'} className={aba === 'produtos' ? 'ativo' : ''} onClick={() => setAba('produtos')}>Produtos</button>
           <button type="button" role="tab" aria-selected={aba === 'disponibilidade'} className={aba === 'disponibilidade' ? 'ativo' : ''} onClick={() => setAba('disponibilidade')}>Disponibilidade</button>
         </div>
         {aba === 'importar' && <ImportarDoIfood integ={integ} onClose={onClose} onPronto={() => setAba('produtos')} />}
+        {aba === 'adicionais' && <ImportarAdicionais integ={integ} onClose={onClose} onImportarLanches={() => setAba('importar')} />}
         {aba === 'produtos' && <EnviarProdutos integ={integ} onClose={onClose} />}
         {aba === 'disponibilidade' && <Disponibilidade integ={integ} onClose={onClose} />}
       </div>
@@ -280,7 +283,7 @@ function ImportarDoIfood({ integ, onClose, onPronto }) {
       <p className="form-hint" style={{ margin: 0 }}>
         Traz o cardápio que já está montado no iFood. Para cada item escolha: <b>Criar no GiroStock</b> (com nome, categoria, preço, descrição, foto e código PDV),
         <b> Ligar</b> a um produto que você já tem ou <b>Ignorar</b>. Depois disso o item fica <b>ligado</b>: os pedidos entram sozinhos e você passa a cuidar do produto
-        pelo GiroStock — preço, foto e descrição atualizam o mesmo item no iFood, sem duplicar. Complementos (adicionais) não são importados ainda, mas continuam no iFood.
+        pelo GiroStock — preço, foto e descrição atualizam o mesmo item no iFood, sem duplicar. Os adicionais (complementos) continuam no iFood; para trazê-los, use a aba <b>Adicionais</b> depois de importar os lanches.
       </p>
       {resultado && (
         <div className="ped-nota ifood-imp-resultado">
@@ -341,6 +344,171 @@ function ImportarDoIfood({ integ, onClose, onPronto }) {
         <button type="button" onClick={onClose}>Fechar</button>
         <button type="button" className="btn-primario" disabled={enviando || lista.length === 0 || semProduto} onClick={importar} title={semProduto ? 'Escolha o produto dos itens marcados para ligar' : ''}>
           {enviando ? 'Importando…' : `Importar (${criar} criar · ${ligar} ligar)`}
+        </button>
+      </div>
+    </>
+  );
+}
+
+// Adicionais: os grupos de complementos dos itens do iFood viram grupos de complementos do GiroStock, com o insumo (ou
+// produto) que cada adicional gasta. O grupo passa a ser oferecido nos produtos ligados aos lanches do iFood.
+const ROTULO_GRUPO = { novo: ['', 'Novo'], parecido: ['warn', 'Mesmo nome'], ja_ligado: ['ok', 'Já ligado'] };
+const UN_CURTA = { UN: 'un', G: 'g', KG: 'kg', ML: 'ml', L: 'L' };
+function ImportarAdicionais({ integ, onClose, onImportarLanches }) {
+  const toast = useToast();
+  const [dados, setDados] = useState(null);
+  const [escolhas, setEscolhas] = useState({});
+  const [codigosNoIfood, setCodigosNoIfood] = useState(true);
+  const [enviando, setEnviando] = useState(false);
+  const [resultado, setResultado] = useState(null);
+  const carregar = useCallback(() => api.get(`/integracoes/${integ.id}/cardapio/adicionais`).then((r) => {
+    setDados(r);
+    setEscolhas(Object.fromEntries(r.grupos.map((g) => [g.grupo_ifood_id, {
+      acao: g.sugestao, grupo_id: g.grupo_giro ? g.grupo_giro.id : '',
+      // sugestao de insumo pelo nome do adicional ("Bacon extra" -> Bacon); quem ja baixa algo fica como esta
+      opcoes: Object.fromEntries(g.opcoes.map((o) => {
+        if (o.ja_ligado && o.ja_ligado.tem_baixa) return [o.id, { tipo: 'manter' }];
+        const sug = r.lanchonete ? sugerirInsumos(o.nome, r.insumos).sugestoes[0] : null;
+        if (sug) return [o.id, { tipo: 'insumo', id: sug.ingredient_id, quantidade: sug.quantidade ?? '' }];
+        const p = r.produtos.find((x) => x.nome.trim().toLowerCase() === o.nome.trim().toLowerCase());
+        return [o.id, p ? { tipo: 'produto', id: p.id, quantidade: 1 } : { tipo: 'nada' }];
+      })),
+    }])));
+  }).catch((err) => { toast.erro(err); setDados({ grupos: [], insumos: [], produtos: [], grupos_giro: [], itens_sem_produto: [] }); }), [integ, toast]);
+  useEffect(() => { carregar(); }, [carregar]);
+
+  const insumoPorId = new Map((dados ? dados.insumos : []).map((i) => [i.id, i]));
+  const mudar = (gid, m) => setEscolhas((e) => ({ ...e, [gid]: { ...e[gid], ...m } }));
+  const mudarOpcao = (gid, oid, m) => setEscolhas((e) => ({ ...e, [gid]: { ...e[gid], opcoes: { ...e[gid].opcoes, [oid]: { ...e[gid].opcoes[oid], ...m } } } }));
+  const marcados = Object.entries(escolhas).filter(([, e]) => e.acao !== 'ignorar');
+  const faltaGrupo = marcados.some(([, e]) => e.acao === 'ligar' && !e.grupo_id);
+  const faltaQtd = marcados.some(([, e]) => Object.values(e.opcoes).some((o) => o.tipo === 'insumo' && !(Number(o.quantidade) > 0)));
+
+  async function importar() {
+    setEnviando(true);
+    try {
+      const grupos = marcados.map(([gid, e]) => ({
+        grupo_ifood_id: gid, acao: e.acao, grupo_id: e.acao === 'ligar' ? e.grupo_id : undefined,
+        opcoes: Object.fromEntries(Object.entries(e.opcoes).map(([oid, o]) => [oid,
+          o.tipo === 'ignorar' ? { ignorar: true }
+            : o.tipo === 'insumo' && o.id ? { ingredient_id: o.id, quantidade_insumo: Number(o.quantidade) }
+              : o.tipo === 'produto' && o.id ? { product_id: o.id, quantidade_produto: Number(o.quantidade) || 1 } : {}])),
+      }));
+      const r = await api.post(`/integracoes/${integ.id}/cardapio/adicionais`, { grupos, codigos_no_ifood: codigosNoIfood });
+      setResultado(r);
+      if (r.erros || r.codigos_falharam.length) toast.erro(`${r.grupos} grupo(s) importado(s); ${r.erros + r.codigos_falharam.length} com problema`);
+      else toast.sucesso(`${r.grupos} grupo(s) e ${r.adicionais} adicional(is) importados`);
+      carregar();
+    } catch (err) { toast.erro(err); } finally { setEnviando(false); }
+  }
+
+  return (
+    <>
+      <p className="form-hint" style={{ margin: 0 }}>
+        Traz os grupos de adicionais dos lanches do iFood (ex.: “Adicionais”, “Ponto da carne”) com as opções, preços e o mínimo/máximo de cada grupo.
+        Para cada adicional escolha o que ele <b>gasta do estoque</b> (ex.: Bacon extra = 30 g de bacon). Quando um adicional sai num pedido do iFood, o GiroStock
+        baixa esse insumo — e pausa o adicional no iFood quando o insumo acaba. O grupo passa a aparecer nos produtos ligados aos lanches.
+      </p>
+      {resultado && (
+        <div className="ped-nota ifood-imp-resultado">
+          <b>{resultado.grupos} grupo(s), {resultado.adicionais} adicional(is), em {resultado.produtos_ligados} produto(s){resultado.erros ? ` · ${resultado.erros} com problema` : ''}.</b>
+          {resultado.codigos_novos > 0 && <div>{resultado.codigos_novos} adicional(is) sem código no iFood receberam um código do GiroStock{codigosNoIfood ? ` (gravado em ${resultado.itens_ifood_atualizados} lanche(s) no iFood)` : ''}.</div>}
+          {resultado.codigos_falharam.map((x) => <div key={x} style={{ color: 'var(--err)' }}>Não foi possível gravar o código no iFood — {x}. Importe de novo este grupo (“Juntar ao grupo”) para tentar outra vez.</div>)}
+          {resultado.itens.filter((x) => !x.ok).map((x) => <div key={x.grupo_ifood_id} style={{ color: 'var(--err)' }}><b>{x.nome || 'Grupo'}</b>: {x.erro}</div>)}
+          {resultado.itens.filter((x) => x.ok && x.avisos && x.avisos.length).flatMap((x) => x.avisos).map((a) => <div key={a} style={{ color: 'var(--warn)' }}>{a}</div>)}
+        </div>
+      )}
+      {dados === null ? <p className="muted">Lendo os adicionais dos lanches do iFood…</p> : dados.grupos.length === 0 ? <p className="muted">Nenhum adicional nos lanches do iFood desta loja.</p> : (
+        <>
+          {dados.itens_sem_produto.length > 0 && (
+            <div className="ped-nota" style={{ color: 'var(--warn)' }}>
+              {dados.itens_sem_produto.length} lanche(s) com adicionais ainda não estão no GiroStock ({dados.itens_sem_produto.slice(0, 4).join(', ')}{dados.itens_sem_produto.length > 4 ? '…' : ''}).
+              Os grupos são importados do mesmo jeito, mas só aparecem nesses lanches depois de importá-los. <button type="button" className="btn-link" onClick={onImportarLanches}>Importar lanches</button>
+            </div>
+          )}
+          {!dados.lanchonete && <div className="form-hint">Sem o módulo Lanchonete e cozinha, o adicional pode baixar um produto (ex.: Coca lata), mas não um insumo.</div>}
+          {dados.itens_com_falha > 0 && <div className="form-hint" style={{ color: 'var(--warn)' }}>Não foi possível ler {dados.itens_com_falha} lanche(s) do iFood agora; os adicionais deles não aparecem. Tente de novo em instantes.</div>}
+          <div className="ifood-adic-lista">
+            {dados.grupos.map((g) => {
+              const e = escolhas[g.grupo_ifood_id] || { opcoes: {} };
+              const [cor, rot] = ROTULO_GRUPO[g.situacao];
+              return (
+                <section key={g.grupo_ifood_id} className={`ifood-adic-grupo${e.acao === 'ignorar' ? ' ignorado' : ''}`}>
+                  <header>
+                    <div>
+                      <b>{g.nome}</b> <span className={`ped-pill ${cor}`}>{rot}</span>
+                      <span className="celula-sub">{g.minimo > 0 ? `obrigatório · escolhe ${g.minimo === g.maximo ? g.minimo : `${g.minimo} a ${g.maximo}`}` : `opcional · até ${g.maximo}`} · em {g.itens.map((i) => (i.produto ? i.nome : `${i.nome} (não importado)`)).join(', ')}</span>
+                    </div>
+                    <div className="ifood-imp-acao">
+                      <select aria-label={`O que fazer com o grupo ${g.nome}`} value={e.acao} onChange={(ev) => mudar(g.grupo_ifood_id, { acao: ev.target.value })}>
+                        <option value="criar">Criar o grupo no GiroStock</option>
+                        <option value="ligar">Juntar a um grupo que já tenho</option>
+                        <option value="ignorar">{g.situacao === 'ja_ligado' ? 'Deixar como está' : 'Ignorar'}</option>
+                      </select>
+                      {e.acao === 'ligar' && (
+                        <select aria-label={`Grupo do GiroStock para ${g.nome}`} value={e.grupo_id} onChange={(ev) => mudar(g.grupo_ifood_id, { grupo_id: ev.target.value })}>
+                          <option value="">Escolha o grupo…</option>
+                          {dados.grupos_giro.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
+                        </select>
+                      )}
+                    </div>
+                  </header>
+                  {e.acao !== 'ignorar' && (
+                    <table className="compacta">
+                      <thead><tr><th style={{ width: '34%' }}>Adicional</th><th style={{ width: '14%' }}>Preço</th><th style={{ width: '52%' }}>Gasta do estoque</th></tr></thead>
+                      <tbody>
+                        {g.opcoes.map((o) => {
+                          const eo = e.opcoes[o.id] || { tipo: 'nada' };
+                          const ins = eo.tipo === 'insumo' ? insumoPorId.get(eo.id) : null;
+                          const valor = eo.tipo === 'insumo' || eo.tipo === 'produto' ? `${eo.tipo}:${eo.id}` : eo.tipo;
+                          return (
+                            <tr key={o.id} className={eo.tipo === 'ignorar' ? 'muted' : ''}>
+                              <td>{o.nome}<span className="celula-sub">{o.codigo ? `código ${o.codigo}` : 'sem código no iFood'}{o.pausado_no_ifood ? ' · pausado no iFood (entra desativado)' : ''}{o.ja_ligado ? ` · já é “${o.ja_ligado.nome}” (${o.ja_ligado.grupo})` : ''}</span></td>
+                              <td>{brl(o.preco)}</td>
+                              <td>
+                                <div className="ifood-adic-baixa">
+                                  <select aria-label={`O que ${o.nome} gasta`} value={valor} onChange={(ev) => {
+                                    const [tipo, id] = ev.target.value.split(':');
+                                    const novo = insumoPorId.get(id);
+                                    mudarOpcao(g.grupo_ifood_id, o.id, { tipo, id: id || null, quantidade: tipo === 'produto' ? 1 : novo && String(novo.unidade).toUpperCase() === 'UN' ? 1 : '' });
+                                  }}>
+                                    {o.ja_ligado && o.ja_ligado.tem_baixa && <option value="manter">Manter o que já está</option>}
+                                    <option value="nada">Nada (só preço ou observação)</option>
+                                    {dados.insumos.length > 0 && <optgroup label="Insumo">{dados.insumos.map((i) => <option key={i.id} value={`insumo:${i.id}`}>{i.nome}</option>)}</optgroup>}
+                                    <optgroup label="Produto">{dados.produtos.map((p) => <option key={p.id} value={`produto:${p.id}`}>{p.nome}</option>)}</optgroup>
+                                    <option value="ignorar">Não importar este adicional</option>
+                                  </select>
+                                  {(eo.tipo === 'insumo' || eo.tipo === 'produto') && (
+                                    <label className="ifood-adic-qtd">
+                                      <input type="number" min="0" step="any" inputMode="decimal" aria-label={`Quantidade de ${o.nome}`} value={eo.quantidade}
+                                        className={eo.tipo === 'insumo' && !(Number(eo.quantidade) > 0) ? 'campo-erro' : ''}
+                                        onChange={(ev) => mudarOpcao(g.grupo_ifood_id, o.id, { quantidade: ev.target.value })} />
+                                      <span>{eo.tipo === 'produto' ? 'un' : ins ? UN_CURTA[String(ins.unidade).toUpperCase()] || ins.unidade : ''}</span>
+                                    </label>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+          <label className="check-linha ifood-adic-check">
+            <input type="checkbox" checked={codigosNoIfood} onChange={(ev) => setCodigosNoIfood(ev.target.checked)} />
+            <span>Dar um código aos adicionais que não têm código no iFood e gravar no iFood <span className="celula-sub">Sem código, o adicional do pedido entra só como observação: não baixa o insumo nem é pausado quando acaba.</span></span>
+          </label>
+        </>
+      )}
+      <div className="modal-actions">
+        <button type="button" onClick={onClose}>Fechar</button>
+        <button type="button" className="btn-primario" disabled={enviando || marcados.length === 0 || faltaGrupo || faltaQtd}
+          title={faltaGrupo ? 'Escolha o grupo do GiroStock dos grupos marcados para juntar' : faltaQtd ? 'Informe a quantidade dos insumos' : ''} onClick={importar}>
+          {enviando ? 'Importando…' : `Importar adicionais (${marcados.length} grupo${marcados.length === 1 ? '' : 's'})`}
         </button>
       </div>
     </>

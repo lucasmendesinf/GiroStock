@@ -388,6 +388,8 @@ async function enviarCardapio(user, integ, ids = null) {
 // Importar o cardapio montado no iFood (ver importarCardapio.js)
 const previaImportacao = (integ) => importacao.previa(integ, tokenDa);
 const importarCardapio = (user, integ, escolhas) => importacao.importar(user, integ, tokenDa, escolhas);
+const previaAdicionais = (user, integ) => importacao.previaAdicionais(user, integ, tokenDa);
+const importarAdicionais = (user, integ, corpo) => importacao.importarAdicionais(user, integ, tokenDa, corpo);
 
 // Lista para a tela: produtos do GiroStock (com codigo, preco da loja) e o que esta no iFood.
 async function listaCardapio(integ) {
@@ -523,5 +525,4 @@ module.exports = {
   iniciarConexao, trocarAmbiente, concluirConexao, escolherLoja, desconectar, sincronizar, cicloGeral, iniciarPolling, integracao,
   aoMudarStatus, pedidoExternoDoPedido, pedidoExterno, aceitar, motivos, solicitarCancelamento, responderDisputa, vincular,
   importar, produtosDosItens, PLATAFORMA, atualizarDisponibilidade, listaDisponibilidade, enviarCardapio, listaCardapio, atualizarPrecos,
-  previaImportacao, importarCardapio,
-};
+  previaImportacao, importarCardapio, previaAdicionais, importarAdicionais };

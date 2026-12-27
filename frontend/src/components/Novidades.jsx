@@ -3,15 +3,34 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Modal } from './ui.jsx';
+import { temModulo } from '../utils/permissions';
 
-// Novidades da ultima atualizacao, so para o Administrador da empresa: a janela abre sozinha uma vez
+// Novidades da ultima atualizacao, so para quem tem permissao para usar o recurso (pode(user) da novidade e de cada item): a janela abre sozinha uma vez
 // (o "ja li" fica no usuario, no servidor) e o botao do topo permite reler.
 // Publicar uma novidade nova: acrescentar no INICIO da lista com um ID novo (maximo 40 caracteres).
 // Quem nao leu as anteriores ve tambem as que perdeu (ate a ultima que leu), abaixo da mais nova.
+const area = (user, a) => !!(user.areas && user.areas[a]);
+const adminRelatorios = (user) => user.perfil === 'Administrador' && area(user, 'Relatorios');
+const importaIfood = (user) => temModulo(user, 'delivery_apps') && area(user, 'Configuracoes');
+const montaReceita = (user) => temModulo(user, 'lanchonete') && area(user, 'EditarProdutos');
 const NOVIDADES = [
+  {
+    id: 'cardapio-ifood-2026-12',
+    titulo: 'Cardápio do iFood no GiroStock',
+    pode: (user) => importaIfood(user) || montaReceita(user),
+    itens: [
+      ['📥', 'Traga o cardápio que já está no iFood', 'Em Lojas & PDVs › Cardápio no iFood › "Trazer do iFood": cada lanche vira um produto no GiroStock com nome, categoria, preço, descrição, foto e código, ou é ligado a um produto que você já tem.', importaIfood],
+      ['🔗', 'Ligado ao mesmo item do iFood', 'Os pedidos entram sozinhos e você passa a cuidar de tudo pelo GiroStock: preço, foto e descrição atualizam o mesmo item no iFood, sem duplicar. Os adicionais continuam lá.', importaIfood],
+      ['✨', 'Receita montada pela descrição', 'Ao controlar o lanche por insumos, clique em "Sugerir insumos": o GiroStock lê a descrição (ex.: "pão, 2 carnes de 150g, bacon") e sugere os insumos que você já tem. Você confere e informa os gramas.', montaReceita],
+      ['⏸️', 'Acabou o insumo, pausa no iFood', 'Com a receita pronta, ligue "Vender no iFood": se acabar o bacon, todo lanche que leva bacon é pausado sozinho no iFood e volta quando o bacon voltar ao estoque.', (user) => importaIfood(user) && montaReceita(user)],
+    ],
+    destino: (user) => (importaIfood(user) ? ['/lojas', null] : ['/produtos', null]),
+    botao: (user) => (importaIfood(user) ? 'Ir para Lojas & PDVs' : 'Ir para Produtos'),
+  },
   {
     id: 'relatorio-horario-2026-12',
     titulo: 'Relatórios por horário',
+    pode: adminRelatorios,
     itens: [
       ['🕒', 'Filtre os relatórios por horário', 'Em Relatórios, clique em "Com horário" e escolha das tantas às tantas horas, em qualquer data, inclusive dias passados.'],
       ['📅', 'Em cada dia ou contínuo', '"Em cada dia": só o horário escolhido de cada dia (ex.: vendas das 18:00 às 22:00 da semana). "Contínuo": de um dia e hora até outro dia e hora, tudo no meio.'],
@@ -24,6 +43,7 @@ const NOVIDADES = [
   {
     id: 'fechamento-caixa-2026-12',
     titulo: 'Fechamento de caixa',
+    pode: adminRelatorios,
     itens: [
       ['👤', 'Fechamento por funcionário', 'Veja quanto cada um vendeu por turno, em cada forma de pagamento, com entrada e saída. Fica em Relatórios, e dá para imprimir o cupom com as assinaturas.'],
       ['🔒', 'Só o administrador fecha o caixa', 'O funcionário abre e vende. Para fechar, você digita sua senha no PDV dele ou fecha pelo relatório.'],
@@ -33,12 +53,19 @@ const NOVIDADES = [
     botao: 'Ver o relatório',
   },
 ];
-const NOVIDADE = NOVIDADES[0];
+// O que esta novidade mostra para este usuario (so os itens que ele pode usar); nada: null.
+function paraUsuario(n, user) {
+  if (!n.pode(user)) return null;
+  const itens = n.itens.filter((it) => !it[3] || it[3](user));
+  if (itens.length === 0) return null;
+  const destino = typeof n.destino === 'function' ? n.destino(user) : n.destino;
+  return { ...n, itens, destino, botao: typeof n.botao === 'function' ? n.botao(user) : n.botao };
+}
 
 // Novidades ainda nao lidas (a mais nova primeiro). Nada lido: so a mais nova e a anterior.
-function naoLidas(vista) {
+function naoLidas(vista, user) {
   const i = NOVIDADES.findIndex((n) => n.id === vista);
-  return NOVIDADES.slice(0, i < 0 ? 2 : i);
+  return NOVIDADES.slice(0, i < 0 ? 2 : i).map((n) => paraUsuario(n, user)).filter(Boolean);
 }
 
 export default function Novidades() {
@@ -46,27 +73,31 @@ export default function Novidades() {
   const navigate = useNavigate();
   const [aberta, setAberta] = useState(false);
   const [naoLida, setNaoLida] = useState(false);
-  const [lista, setLista] = useState([NOVIDADE]);
-  const admin = !!user && user.perfil === 'Administrador' && !user.master && !user.suporte && !user.suporteTeste
-    && !!(user.areas && user.areas.Relatorios);
+  const real = !!user && !user.master && !user.suporte && !user.suporteTeste;
+  // a mais nova que este usuario pode ver (e a que o botao do topo mostra para reler)
+  const minha = real ? NOVIDADES.map((n) => paraUsuario(n, user)).find(Boolean) || null : null;
+  const [lista, setLista] = useState([]);
 
   useEffect(() => {
-    if (!admin) return undefined;
+    if (!minha) return undefined;
     let vivo = true;
     api.get('/novidades/vista').then((r) => {
-      if (vivo && r.vista !== NOVIDADE.id) { setLista(naoLidas(r.vista)); setNaoLida(true); setAberta(true); }
+      const novas = r.vista === NOVIDADES[0].id ? [] : naoLidas(r.vista, user);
+      if (vivo && novas.length) { setLista(novas); setNaoLida(true); setAberta(true); }
     }).catch(() => {});
     return () => { vivo = false; };
-  }, [admin]);
+  }, [minha ? minha.id : null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fechar = useCallback(() => {
     setAberta(false);
     setNaoLida(false);
-    setLista([NOVIDADE]);
-    api.post('/novidades/vista', { id: NOVIDADE.id }).catch(() => {}); // falhou: volta a abrir no proximo acesso
+    setLista([]);
+    api.post('/novidades/vista', { id: NOVIDADES[0].id }).catch(() => {}); // falhou: volta a abrir no proximo acesso
   }, []);
 
-  if (!admin) return null;
+  if (!minha) return null;
+  const mostrar = lista.length ? lista : [minha];
+  const NOVIDADE = mostrar[0];
   return (
     <>
       <button type="button" className="novidades-botao" onClick={() => setAberta(true)} aria-label={naoLida ? 'Novidades (não lidas)' : 'Novidades'}>
@@ -74,7 +105,7 @@ export default function Novidades() {
       </button>
       {aberta && (
         <Modal titulo={NOVIDADE.titulo} subtitulo="Novidade: o que mudou nesta atualização" onClose={fechar}>
-          {lista.map((n, k) => (
+          {mostrar.map((n, k) => (
             <div key={n.id}>
               {k > 0 && <p className="novidades-anterior">Da atualização anterior: {n.titulo}</p>}
               {n.itens.map(([icone, titulo, texto]) => (
@@ -87,7 +118,7 @@ export default function Novidades() {
           ))}
           <div className="modal-actions">
             <button type="button" onClick={fechar}>Entendi</button>
-            <button type="button" className="btn-primario" onClick={() => { fechar(); navigate(NOVIDADE.destino[0], { state: NOVIDADE.destino[1] }); }}>{NOVIDADE.botao}</button>
+            <button type="button" className="btn-primario" onClick={() => { fechar(); navigate(NOVIDADE.destino[0], NOVIDADE.destino[1] ? { state: NOVIDADE.destino[1] } : undefined); }}>{NOVIDADE.botao}</button>
           </div>
         </Modal>
       )}

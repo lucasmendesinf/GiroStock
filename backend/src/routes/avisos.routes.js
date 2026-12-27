@@ -66,8 +66,9 @@ router.get('/avisos/pedidos', async (req, res) => {
 });
 
 // ---- Novidades do sistema: qual o administrador ja leu (o conteudo fica no front) ----
+// Novidades: cada usuario guarda a ultima que leu (a tela decide o que ele pode ver). Suporte e Master nao.
 function soAdministrador(req) {
-  if (req.user.perfil !== 'Administrador' || req.user.suporte || req.user.suporteTeste) throw new HttpError(403, 'só o administrador da empresa');
+  if (req.user.master || req.user.suporte || req.user.suporteTeste || !req.user.tenantId) throw new HttpError(403, 'só os usuários da empresa');
 }
 router.get('/novidades/vista', async (req, res) => {
   soAdministrador(req);

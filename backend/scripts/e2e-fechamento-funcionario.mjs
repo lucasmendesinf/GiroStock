@@ -89,7 +89,8 @@ const dir = await api('POST', `/cash-sessions/${S2}/close`, { valor_informado: 0
 check('admin logado fecha sem senha', dir.s === 200, dir);
 
 console.log('\n# 5. Novidades: so o administrador, lida uma vez');
-check('gerente e operador nao acessam as novidades -> 403', (await api('GET', '/novidades/vista', null, ger.tok)).s === 403 && (await api('GET', '/novidades/vista', null, ana.tok)).s === 403);
+// Novidades: qualquer usuario da empresa guarda o que ja leu (a tela so mostra o que a permissao dele alcanca).
+check('gerente e operador tambem guardam o que ja leram (200)', (await api('GET', '/novidades/vista', null, ger.tok)).s === 200 && (await api('GET', '/novidades/vista', null, ana.tok)).s === 200);
 check('admin ainda nao leu', (await api('GET', '/novidades/vista', null, ADM)).j.vista === null);
 check('marca como lida', (await api('POST', '/novidades/vista', { id: 'fechamento-caixa-2026-12' }, ADM)).s === 204 && (await api('GET', '/novidades/vista', null, ADM)).j.vista === 'fechamento-caixa-2026-12');
 

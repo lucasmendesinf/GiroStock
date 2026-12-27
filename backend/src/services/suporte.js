@@ -54,8 +54,8 @@ async function validarSessao(db, sessaoId, user, dadosEmpresa) {
   return { sessao: s, empresa };
 }
 
-// O codigo do 2FA do Master so e pedido quando a empresa acessada TEM verificacao em duas etapas ativa
-// (algum usuario ativo dela com 2FA). Empresa sem 2FA: entra so com o motivo.
+// A empresa acessada tem verificacao em duas etapas ativa (algum usuario ativo dela com 2FA)? So informativo:
+// o codigo do Master e pedido sempre ao entrar como suporte.
 async function clienteTemDoisFatores(db, tenantId) {
   const r = await db.query(`SELECT 1 FROM users WHERE tenant_id = $1 AND ativo AND totp_ativo LIMIT 1`, [tenantId]);
   return r.rows.length > 0;
@@ -77,11 +77,9 @@ async function iniciar({ master, empresaId, motivo, edicao, avisar, codigo, ip, 
   const aberta = await db.query(`SELECT 1 FROM sessoes_suporte WHERE master_id = $1 AND encerrada_em IS NULL AND expira_em > now()`, [master.id]);
   if (aberta.rows.length > 0) throw new HttpError(409, 'já existe uma sessão de suporte aberta; encerre-a antes');
 
-  // Reautenticacao: codigo TOTP recente do Master (sem ele, nada acontece).
-  if (await clienteTemDoisFatores(db, emp.id)) {
-    if (!codigo) throw new HttpError(400, 'esta empresa usa verificação em duas etapas: informe o código do seu app autenticador para confirmar');
-    await reautenticar(master.id, codigo);
-  }
+  // Reautenticacao: codigo TOTP recente do Master, SEMPRE (a empresa usando 2FA ou nao). Sem ele, nada acontece.
+  if (!codigo) throw new HttpError(400, 'informe o código do seu app autenticador para confirmar');
+  await reautenticar(master.id, codigo);
 
   const { rows: u } = await db.query(`SELECT id, tenant_id, senha_hash FROM users WHERE id = $1`, [master.id]);
   const client = await db.connect();

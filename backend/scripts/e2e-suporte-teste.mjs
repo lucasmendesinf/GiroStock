@@ -5,7 +5,7 @@
 //
 // Cria uma empresa "E2E ST ..." pela API do Master (senhas aleatorias, so em memoria). Use somente em banco de DESENVOLVIMENTO.
 import 'dotenv/config';
-import { masterComSegredo } from './e2e-2fa-helper.mjs';
+import { masterComSegredo, totpIndependente } from './e2e-2fa-helper.mjs';
 import pg from 'pg';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -49,7 +49,7 @@ const n = async (db, sql, p) => Number((await db.query(sql, p)).rows[0].n);
 // ---------- preparo ----------
 const mk = spawnSync('node', ['scripts/master.js'], { cwd: raiz, env: { ...process.env, MASTER_EMAIL: EMAIL_MASTER, MASTER_PASSWORD: SENHA_MASTER, MASTER_NOME: 'E2E ST Master' }, encoding: 'utf8' });
 check('Master e2e criado/atualizado por script', mk.status === 0, mk.stderr);
-const { token: MAS } = await masterComSegredo(B, EMAIL_MASTER, SENHA_MASTER);
+const { token: MAS, segredo: SEGREDO_M } = await masterComSegredo(B, EMAIL_MASTER, SENHA_MASTER);
 check('login do Master (com 2FA)', !!MAS);
 const master = (await prod.query(`SELECT id FROM users WHERE lower(email::text) = $1`, [EMAIL_MASTER])).rows[0];
 await prod.query(`UPDATE sessoes_suporte SET encerrada_em = now(), encerrada_por = 'sistema' WHERE master_id = $1 AND encerrada_em IS NULL`, [master.id]);
@@ -60,7 +60,8 @@ const EMP = r.j.empresa.id;
 const A_OUTRA = (await prod.query(`SELECT id FROM tenants WHERE id <> $1 AND nome <> 'Plataforma' LIMIT 1`, [EMP])).rows[0].id;
 const lg = await login(email('admin'), r.j.senha_temporaria);
 const novaSenha = rnd();
-await api('POST', '/auth/change-password', { senha_atual: r.j.senha_temporaria, nova_senha: novaSenha }, lg.j.token);
+const trocou = await api('POST', '/auth/change-password', { senha_atual: r.j.senha_temporaria, nova_senha: novaSenha }, lg.j.token);
+if (trocou.j && trocou.j.token) lg.j.token = trocou.j.token; // a troca de senha devolve um token novo (as sessoes antigas caem)
 const ADM = (await login(email('admin'), novaSenha)).j.token;
 const loja = (await api('GET', '/locations', null, ADM)).j[0];
 const term = (await api('GET', '/terminals', null, ADM)).j.find((t) => t.location_id === loja.id) || (await api('POST', '/terminals', { nome: 'PDV ST', location_id: loja.id }, ADM)).j;
@@ -92,7 +93,9 @@ check('produção sem certificado: nota recusada (400)', nfProd.s === 400, nfPro
 console.log('\n# 1. Testar sem gravar (a partir do suporte)');
 check('sem sessão de suporte: Master puro -> 409/403', [403, 409].includes((await api('POST', '/master/suporte/testar', null, MAS)).s));
 check('administrador da empresa -> 409 (não está em suporte)', (await api('POST', '/master/suporte/testar', null, ADM)).s === 409);
-const sup = await api('POST', `/master/empresas/${EMP}/suporte`, { motivo: 'Chamado e2e: testar sem gravar', edicao: false, avisar: false }, MAS);
+// O suporte sempre pede o codigo do app autenticador do Master (zera o "ultimo passo" para reutilizar o passo atual).
+await prod.query(`UPDATE users SET totp_ultimo_passo = NULL WHERE lower(email::text) = $1`, [EMAIL_MASTER]);
+const sup = await api('POST', `/master/empresas/${EMP}/suporte`, { motivo: 'Chamado e2e: testar sem gravar', edicao: false, avisar: false, codigo: totpIndependente(SEGREDO_M) }, MAS);
 check('suporte somente leitura aberto', sup.s === 201, sup);
 const SUP = sup.j.token;
 check('no suporte somente leitura, abrir caixa/vender na produção é bloqueado (403)', (await api('POST', '/sales', { terminal_id: term.id, itens: [{ product_id: prodA.id, quantidade: 1 }], forma_pagamento: 'pix' }, SUP)).s === 403);

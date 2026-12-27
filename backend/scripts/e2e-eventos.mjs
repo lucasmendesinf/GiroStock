@@ -34,7 +34,8 @@ async function novaEmpresa(rotulo) {
   const r = await api('POST', '/master/empresas', { nome: `E2E EV ${rotulo} ${SUF}`, plano: 'completo', loja_nome: 'Casa', admin: { nome: `Admin ${rotulo}`, email } }, MAS);
   const lg = await login(email, r.j.senha_temporaria);
   const nova = rnd();
-  await api('POST', '/auth/change-password', { senha_atual: r.j.senha_temporaria, nova_senha: nova }, lg.j.token);
+  const trocou = await api('POST', '/auth/change-password', { senha_atual: r.j.senha_temporaria, nova_senha: nova }, lg.j.token);
+  if (trocou.j && trocou.j.token) lg.j.token = trocou.j.token; // a troca de senha devolve um token novo (as sessoes antigas caem)
   return { id: r.j.empresa.id, token: lg.j.token };
 }
 async function usuario(emp, nome, perfil, locationId) {

@@ -30,7 +30,8 @@ async function empresa(rotulo) {
   const r = await api('POST', '/master/empresas', { nome: `E2E DE ${rotulo} ${SUF}`, plano: 'completo', loja_nome: 'Loja', admin: { nome: `Admin ${rotulo}`, email: `e2e.de.${rotulo}.${SUF}@girostock.local` } }, MAS);
   const lg = await login(`e2e.de.${rotulo}.${SUF}@girostock.local`, r.j.senha_temporaria);
   const nova = rnd();
-  await api('POST', '/auth/change-password', { senha_atual: r.j.senha_temporaria, nova_senha: nova }, lg.j.token);
+  const trocou = await api('POST', '/auth/change-password', { senha_atual: r.j.senha_temporaria, nova_senha: nova }, lg.j.token);
+  if (trocou.j && trocou.j.token) lg.j.token = trocou.j.token; // a troca de senha devolve um token novo (as sessoes antigas caem)
   return { id: r.j.empresa.id, token: lg.j.token };
 }
 const A = await empresa('a');

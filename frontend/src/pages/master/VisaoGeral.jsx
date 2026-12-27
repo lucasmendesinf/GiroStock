@@ -81,7 +81,8 @@ export default function VisaoGeral() {
       <div className="vg-grid vg-g4">
         <div className="card vg-card"><small className="vg-titulo">Backend (API)</small>
           <Estado status={a.status}>{ROTULO[a.status]}</Estado>
-          <span className="cl-sub">no ar há {duracao(a.uptimeSeg)}{a.versao ? ` · v${a.versao}` : ''}{a.commit ? ` · ${a.commit}` : ''}</span></div>
+          <span className="cl-sub">no ar há {duracao(a.uptimeSeg)}{a.versao ? ` · v${a.versao}` : ''}{a.commit ? ` · ${a.commit}` : ''}</span>
+          {saude.ip_visto !== undefined && <span className="cl-sub" style={{ display: 'block' }} title="Deve ser o IP da sua internet. Se aparecer 127.0.0.1 ou vazio, o servidor não está recebendo o IP real de quem acessa.">IP que o servidor vê para você: <b>{saude.ip_visto || 'nenhum'}</b></span>}</div>
         <div className="card vg-card"><small className="vg-titulo">Banco de dados</small>
           <Estado status={banco.status}>{banco.online ? (banco.status === 'erro' ? 'Com problema' : 'Conectado') : 'Fora do ar'}</Estado>
           {banco.online

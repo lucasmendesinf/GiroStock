@@ -16,12 +16,14 @@ export default function TrocaObrigatoria() {
   async function salvar(e) {
     e.preventDefault();
     setErro(null);
-    if (form.nova.length < 6) { setErro('A nova senha deve ter no mínimo 6 caracteres.'); return; }
+    const min = user.perfil === 'Master' ? 12 : 8;
+    if (form.nova.length < min) { setErro(`A nova senha deve ter no mínimo ${min} caracteres.`); return; }
     if (form.nova !== form.confirmar) { setErro('A confirmação não confere com a nova senha.'); return; }
     if (form.nova === form.atual) { setErro('Escolha uma senha diferente da temporária.'); return; }
     setSalvando(true);
     try {
-      await api.post('/auth/change-password', { senha_atual: form.atual, nova_senha: form.nova });
+      const r = await api.post('/auth/change-password', { senha_atual: form.atual, nova_senha: form.nova });
+      if (r && r.token) localStorage.setItem('girostock_token', r.token); // as outras sessoes caem; esta segue com o token novo
       await recarregarUsuario();
       toast.sucesso('Senha alterada. Bem-vindo!');
     } catch (err) { setErro(err.message); setSalvando(false); }
@@ -37,7 +39,7 @@ export default function TrocaObrigatoria() {
           <input type="password" autoComplete="current-password" autoFocus value={form.atual} onChange={(e) => setForm({ ...form, atual: e.target.value })} required />
         </label>
         <label>Nova senha
-          <input type="password" autoComplete="new-password" minLength={6} value={form.nova} onChange={(e) => setForm({ ...form, nova: e.target.value })} required />
+          <input type="password" autoComplete="new-password" minLength={8} value={form.nova} onChange={(e) => setForm({ ...form, nova: e.target.value })} required />
         </label>
         <label>Confirmar nova senha
           <input type="password" autoComplete="new-password" value={form.confirmar} onChange={(e) => setForm({ ...form, confirmar: e.target.value })} required />

@@ -66,8 +66,9 @@ check('administrador entra e vem com deveTrocarSenha=true', lgA.s === 200 && lgA
 let TA = lgA.j.token;
 const NOVA_A = rnd();
 const troca = await api('POST', '/auth/change-password', { senha_atual: SENHA_A, nova_senha: NOVA_A }, TA);
+if (troca.j && troca.j.token) TA = troca.j.token; // a troca devolve token novo (as sessoes antigas caem)
 const meA = await api('GET', '/auth/me', null, TA);
-check('troca de senha limpa o flag', troca.s === 204 && meA.j.deveTrocarSenha === false, { troca: troca.s, me: meA.j });
+check('troca de senha limpa o flag', troca.s === 200 && meA.j.deveTrocarSenha === false, { troca: troca.s, me: meA.j });
 const locsA = await api('GET', '/locations', null, TA);
 check('administrador ve todas as lojas da empresa', locsA.s === 200 && locsA.j.length === 1, locsA.j);
 
@@ -127,10 +128,10 @@ check('PATCH com recurso invalido -> 400', (await api('PATCH', `/master/empresas
 // ---------- 5. Limites do plano ----------
 console.log('\n# 5. Limites do plano (Basico: 1 loja, 3 usuarios, 1 PDV)');
 const lojaB = (await api('GET', '/locations', null, TB)).j[0];
-const u2 = await api('POST', '/users', { nome: 'Caixa B1', email: email('b1'), senha: 'abcdef1', perfil: 'Caixa/Operador', location_id: lojaB.id }, TB);
-const u3 = await api('POST', '/users', { nome: 'Caixa B2', email: email('b2'), senha: 'abcdef1', perfil: 'Caixa/Operador', location_id: lojaB.id }, TB);
+const u2 = await api('POST', '/users', { nome: 'Caixa B1', email: email('b1'), senha: 'abcdef12', perfil: 'Caixa/Operador', location_id: lojaB.id }, TB);
+const u3 = await api('POST', '/users', { nome: 'Caixa B2', email: email('b2'), senha: 'abcdef12', perfil: 'Caixa/Operador', location_id: lojaB.id }, TB);
 check('cria usuarios ate o limite (3 de 3)', u2.s === 201 && u3.s === 201, [u2.s, u3.s]);
-const u4 = await api('POST', '/users', { nome: 'Caixa B3', email: email('b3'), senha: 'abcdef1', perfil: 'Caixa/Operador', location_id: lojaB.id }, TB);
+const u4 = await api('POST', '/users', { nome: 'Caixa B3', email: email('b3'), senha: 'abcdef12', perfil: 'Caixa/Operador', location_id: lojaB.id }, TB);
 check('rota da empresa: usuario alem do limite -> 409', u4.s === 409 && /limite de usuários/.test(u4.j.erro), u4);
 const u5 = await api('POST', '/master/usuarios', { empresa_id: Bemp.id, nome: 'Master B3', email: email('b3m'), perfil: 'Caixa/Operador', location_id: lojaB.id }, MAS);
 check('rota Master: usuario alem do limite -> 409', u5.s === 409 && /limite de usuários/.test(u5.j.erro), u5);
@@ -142,7 +143,7 @@ check('1o PDV ok e 2o PDV alem do limite -> 409', t1.s === 201 && t2.s === 409 &
 const fichaB = await api('GET', `/master/empresas/${Bemp.id}`, null, MAS);
 check('ficha: limites efetivos x usados (usuarios 3 de 3)', fichaB.j.limites.find((l) => l.chave === 'usuarios').usado === 3 && fichaB.j.limites.find((l) => l.chave === 'usuarios').limite === 3, fichaB.j.limites);
 await api('PATCH', `/master/empresas/${Bemp.id}`, { limites: { usuarios: 5 } }, MAS);
-check('override de limite libera mais usuarios', (await api('POST', '/users', { nome: 'Caixa B3', email: email('b3'), senha: 'abcdef1', perfil: 'Caixa/Operador', location_id: lojaB.id }, TB)).s === 201);
+check('override de limite libera mais usuarios', (await api('POST', '/users', { nome: 'Caixa B3', email: email('b3'), senha: 'abcdef12', perfil: 'Caixa/Operador', location_id: lojaB.id }, TB)).s === 201);
 await api('PATCH', `/master/empresas/${Bemp.id}`, { limites: null }, MAS);
 
 // ---------- 6. Novo usuario pelo Master: empresa obrigatoria ----------

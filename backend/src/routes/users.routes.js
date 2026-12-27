@@ -6,7 +6,7 @@ const { MODULOS } = require('../config/modulos');
 const { logAudit } = require('../utils/audit');
 const { getOwnedLocation } = require('../utils/tenant');
 const { HttpError } = require('../utils/http');
-const { checarEscalada, garantirOutroAdmin, PERFIS, criarUsuario, lojasAdicionais, gravarLojasAdicionais, resetarDoisFatores } = require('../services/usuarios');
+const { checarEscalada, garantirOutroAdmin, PERFIS, criarUsuario, lojasAdicionais, gravarLojasAdicionais, resetarDoisFatores, validarSenha } = require('../services/usuarios');
 
 const router = express.Router();
 
@@ -145,12 +145,16 @@ router.patch('/users/:id', requireArea('Configuracoes'), async (req, res) => {
 // Administrador define uma nova senha para o usuario (ex: esqueceu a senha).
 router.patch('/users/:id/password', requireArea('Configuracoes'), async (req, res) => {
   const { senha } = req.body || {};
-  if (!senha || String(senha).length < 6) throw new HttpError(400, 'a senha deve ter no mínimo 6 caracteres');
   const alvo = await pool.query(`SELECT id, perfil FROM users WHERE id = $1 AND tenant_id = $2`, [req.params.id, req.user.tenantId]);
   if (alvo.rows.length === 0) return res.status(404).json({ erro: 'usuário não encontrado' });
+  validarSenha(senha, alvo.rows[0].perfil);
   if (alvo.rows[0].perfil === 'Administrador' && req.user.perfil !== 'Administrador') throw new HttpError(403, 'só um Administrador pode redefinir a senha de um Administrador');
   const hash = await bcrypt.hash(String(senha), 10);
-  await pool.query(`UPDATE users SET senha_hash = $1 WHERE id = $2 AND tenant_id = $3`, [hash, req.params.id, req.user.tenantId]);
+  // Senha redefinida: as sessoes abertas desse usuario caem (quem estava usando a senha antiga sai). A de quem redefine, nao.
+  await pool.query(
+    `UPDATE users SET senha_hash = $1, sessoes_validas_desde = CASE WHEN id = $4 THEN sessoes_validas_desde ELSE now() END WHERE id = $2 AND tenant_id = $3`,
+    [hash, req.params.id, req.user.tenantId, req.user.id]
+  );
   await logAudit(pool, {
     tenantId: req.user.tenantId, usuarioId: req.user.id, acao: 'redefinir_senha', recurso: 'users', recursoId: req.params.id,
   });

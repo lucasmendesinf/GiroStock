@@ -14,6 +14,7 @@ import AvisoGlobal from './components/AvisoGlobal.jsx';
 import AvisoEmpresa from './components/AvisoEmpresa.jsx';
 import SuporteFaixa from './components/SuporteFaixa.jsx';
 import Novidades from './components/Novidades.jsx';
+import ConfirmarCodigo from './components/ConfirmarCodigo.jsx';
 import DadosEmpresa from './components/DadosEmpresa.jsx';
 import AlterarEmail from './components/AlterarEmail.jsx';
 import { Logo } from './components/Logo.jsx';
@@ -67,13 +68,16 @@ function SemAcesso() {
 
 function TrocarSenha({ onClose }) {
   const toast = useToast();
+  const { user } = useAuth();
   const [form, setForm] = useState({ senha_atual: '', nova_senha: '', confirmar: '' });
   async function salvar(e) {
     e.preventDefault();
     if (form.nova_senha !== form.confirmar) { toast.erro('A confirmação não confere com a nova senha.'); return; }
     try {
-      await api.post('/auth/change-password', { senha_atual: form.senha_atual, nova_senha: form.nova_senha });
-      toast.sucesso('Senha alterada.');
+      const r = await api.post('/auth/change-password', { senha_atual: form.senha_atual, nova_senha: form.nova_senha });
+      // A senha nova encerra as outras sessoes; esta continua com o token novo.
+      if (r && r.token) localStorage.setItem('girostock_token', r.token);
+      toast.sucesso('Senha alterada. Os outros aparelhos conectados com a senha antiga foram desconectados.');
       onClose();
     } catch (err) { toast.erro(err); }
   }
@@ -81,7 +85,7 @@ function TrocarSenha({ onClose }) {
     <Modal titulo="Alterar minha senha" onClose={onClose}>
       <form onSubmit={salvar} className="form-stack">
         <Field label="Senha atual"><input type="password" autoComplete="current-password" value={form.senha_atual} onChange={(e) => setForm({ ...form, senha_atual: e.target.value })} required /></Field>
-        <Field label="Nova senha" hint="Mínimo de 6 caracteres"><input type="password" autoComplete="new-password" minLength={6} value={form.nova_senha} onChange={(e) => setForm({ ...form, nova_senha: e.target.value })} required /></Field>
+        <Field label="Nova senha" hint={user && user.master ? 'Mínimo de 12 caracteres' : 'Mínimo de 8 caracteres'}><input type="password" autoComplete="new-password" minLength={user && user.master ? 12 : 8} value={form.nova_senha} onChange={(e) => setForm({ ...form, nova_senha: e.target.value })} required /></Field>
         <Field label="Confirmar nova senha"><input type="password" autoComplete="new-password" value={form.confirmar} onChange={(e) => setForm({ ...form, confirmar: e.target.value })} required /></Field>
         <div className="modal-actions">
           <button type="button" onClick={onClose}>Cancelar</button>
@@ -265,6 +269,7 @@ export default function App() {
   return (
     <>
     <AvisoPedidos />
+    <ConfirmarCodigo />
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/manutencao" element={<Manutencao />} />

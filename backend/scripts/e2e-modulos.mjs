@@ -44,7 +44,8 @@ async function empresaComAdmin(rotulo, extra) {
   if (c.s !== 201) return { c };
   const lg = await api('POST', '/auth/login', { email: email(rotulo.toLowerCase()), senha: c.j.senha_temporaria });
   const nova = 'Nova' + rnd();
-  await api('POST', '/auth/change-password', { senha_atual: c.j.senha_temporaria, nova_senha: nova }, lg.j.token);
+  const trocou = await api('POST', '/auth/change-password', { senha_atual: c.j.senha_temporaria, nova_senha: nova }, lg.j.token);
+  if (trocou.j && trocou.j.token) lg.j.token = trocou.j.token; // a troca de senha devolve um token novo (as sessoes antigas caem)
   const lg2 = await api('POST', '/auth/login', { email: email(rotulo.toLowerCase()), senha: nova });
   return { c, empresa: c.j.empresa, tok: lg2.j.token, usuario: lg2.j.usuario };
 }

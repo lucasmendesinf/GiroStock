@@ -13,7 +13,8 @@ router.use('/master', requireArea('Master'));
 const db = pool.producao;
 
 router.get('/master/saude', async (req, res) => {
-  res.json(await saude());
+  // ip_visto: o IP que o servidor ve para quem esta acessando (confere se o proxy passa o IP real).
+  res.json({ ...(await saude()), ip_visto: String(req.ip || '').replace(/^::ffff:/, '') || null });
 });
 
 // Uso da plataforma hoje (sem vendas/pedidos): empresas ativas hoje (>= 1 login hoje), usuarios online (acesso nos ultimos 5 min).

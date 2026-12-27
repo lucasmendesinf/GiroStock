@@ -47,6 +47,10 @@ const statusLojaRoutes = require('./routes/statusLoja.routes');
 const { router: complementosRoutes } = require('./routes/complementos.routes');
 
 const app = express();
+// O app roda atras de um proxy (Apache/Passenger no cPanel, nginx no docker): o IP de quem acessa vem no X-Forwarded-For.
+// 1 = confia so no proxy imediatamente antes do app (usa o ultimo endereco da lista, que quem acessa nao consegue inventar).
+// Sem isso, req.ip seria o do proprio proxy e os limites por IP (login, loja virtual) contariam todo mundo junto.
+app.set('trust proxy', 1);
 
 // CSP desabilitado: o frontend carrega a fonte do Google Fonts (cross-origin)
 // e este e um sistema interno, nao uma pagina publica renderizando conteudo de terceiros.

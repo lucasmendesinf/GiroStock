@@ -58,6 +58,8 @@ function proxima(o) {
   return null;
 }
 const ETIQUETA = { pending: 'no carrinho', released: 'paga, pronta para imprimir', posted: 'postada', delivered: 'entregue', canceled: 'cancelada', expired: 'expirada' };
+// Venda do Mercado Livre com Mercado Envios (etiqueta do Mercado Livre); senao, o envio e da loja (Melhor Envio)
+const usaME = (o) => o.origem === 'mercado_livre' && !!o.ml_shipment_id && !['me1', 'custom', 'not_specified', 'sem_envio'].includes(o.ml_envio_modo || 'me2');
 const pagoNoSite = (o) => !!o.pagamento_online && o.pagamento_status === 'aprovado';
 
 const SELECT = `
@@ -66,7 +68,7 @@ const SELECT = `
          o.transportadora, o.rastreio_codigo, o.rastreio_url, o.enviado_em, o.criado_em, o.finalizado_em, o.cancelado_em, o.motivo_cancelamento,
          o.desconto_pix, o.maior_idade_declarada_em, o.nfe_falha, o.origem, o.origem_externa_id,
          o.ml_pack_id, o.ml_shipment_id, o.ml_envio_status, o.ml_envio_substatus, o.ml_logistica, o.ml_tarifa, o.ml_frete_vendedor, o.ml_comprador,
-         o.ml_nota_enviada_em, o.ml_nota_erro,
+         o.ml_nota_enviada_em, o.ml_nota_erro, o.ml_envio_modo,
          o.frete_servico_id, o.frete_servico_nome, o.frete_prazo_dias, o.frete_custo, o.frete_destino, o.frete_volumes, o.me_envio_id, o.me_status, o.me_etiqueta_em,
          a.email AS cliente_email, s.numero AS venda_numero,
          COALESCE((SELECT SUM(oi.subtotal) FROM order_items oi WHERE oi.order_id = o.id), 0) AS subtotal,
@@ -112,7 +114,7 @@ function resumo(o) {
       envio_status_nome: ENVIO_ML[o.ml_envio_status] || o.ml_envio_status || null, envio_substatus: o.ml_envio_substatus, logistica: o.ml_logistica,
       tarifa: n2(o.ml_tarifa), frete_vendedor: n2(o.ml_frete_vendedor),
       recebe: n2(Number(o.subtotal) - Number(o.desconto) - Number(o.ml_tarifa || 0) - Number(o.ml_frete_vendedor || 0)),
-      nota_enviada_em: o.ml_nota_enviada_em, nota_erro: o.ml_nota_erro,
+      nota_enviada_em: o.ml_nota_enviada_em, nota_erro: o.ml_nota_erro, mercado_envios: usaME(o),
     } : null,
   };
 }
@@ -249,7 +251,7 @@ async function avancar(pool, user, id, b = {}) {
     if (!para || b.para !== para) throw new HttpError(409, `não é possível ir de "${SITUACOES[situacao(o)]}" para "${b.para}" neste pedido`);
     if (o.pagamento_online && o.pagamento_status !== 'aprovado') throw new HttpError(409, 'aguardando o pagamento do cliente no site');
     let rastreio = null;
-    if (para === 'saiu_entrega' && o.origem === 'mercado_livre' && !b.transportadora) b = { ...b, transportadora: 'Mercado Envios', rastreio_codigo: b.rastreio_codigo || o.rastreio_codigo || undefined };
+    if (para === 'saiu_entrega' && o.origem === 'mercado_livre' && usaME(o) && !b.transportadora) b = { ...b, transportadora: 'Mercado Envios', rastreio_codigo: b.rastreio_codigo || o.rastreio_codigo || undefined };
     if (para === 'saiu_entrega') {
       // etiqueta do Melhor Envio: transportadora e codigo ja vem da etiqueta (o lojista pode corrigir)
       if (o.me_envio_id && o.me_status !== 'canceled' && !b.transportadora) {
@@ -349,7 +351,7 @@ async function cancelarTeste(pool, user, id, motivo) {
 // Compra a etiqueta do servico que o cliente escolheu (saldo da conta do lojista). Depois de separado e pago.
 async function comprarEtiqueta(pool, user, loja, id, b = {}) {
   const o = await carregar(pool, user.tenantId, id);
-  if (o.origem === 'mercado_livre') throw new HttpError(409, 'venda do Mercado Livre: use a etiqueta do Mercado Envios');
+  if (o.origem === 'mercado_livre' && usaME(o)) throw new HttpError(409, 'venda do Mercado Livre: use a etiqueta do Mercado Envios');
   if (!['em_preparo', 'pronto'].includes(o.status)) throw new HttpError(409, 'compre a etiqueta depois de iniciar a separação (e antes de enviar)');
   if (o.pagamento_online && o.pagamento_status !== 'aprovado') throw new HttpError(409, 'aguardando o pagamento do cliente');
   let chave = b.nfe;

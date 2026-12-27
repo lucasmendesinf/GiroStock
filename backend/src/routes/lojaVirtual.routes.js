@@ -934,7 +934,29 @@ router.put('/loja-virtual/faturamento/nfe', async (req, res) => {
   res.json(await faturamento.listar(req.user));
 });
 router.put('/loja-virtual/faturamento/:canal', async (req, res) => {
-  res.json(await faturamento.salvar(req.user, String(req.params.canal), String((req.body || {}).quando || '')));
+  res.json(await faturamento.salvar(req.user, String(req.params.canal), req.body || {}));
+});
+
+// ---------- lote: faturar e gerar etiquetas de varios pedidos num PDF so ----------
+const lote = require('../services/loteEtiquetas');
+const semTeste = (req) => { if (req.user.modoTeste) throw new HttpError(409, 'no modo teste o lote de etiquetas fica desligado (compra etiqueta e emite nota de verdade)'); };
+router.post('/loja-virtual/lotes/previa', async (req, res) => {
+  semTeste(req);
+  res.json(await lote.previa(req.user, (req.body || {}).pedidos));
+});
+router.post('/loja-virtual/lotes', async (req, res) => {
+  semTeste(req);
+  const b = req.body || {};
+  res.status(202).json(await lote.iniciar(req.user, b.pedidos, b.valor_confirmado));
+});
+router.get('/loja-virtual/lotes/:id', async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new HttpError(404, 'lote não encontrado');
+  res.json(await lote.situacao(req.user.tenantId, req.params.id));
+});
+router.get('/loja-virtual/lotes/:id/pdf', async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new HttpError(404, 'lote não encontrado');
+  const pdf = await lote.pdfDoLote(req.user.tenantId, req.params.id);
+  res.set('Content-Disposition', `attachment; filename="etiquetas-e-notas-${new Date().toISOString().slice(0, 10)}.pdf"`).type('application/pdf').send(pdf);
 });
 
 router.put('/loja-virtual/envio', async (req, res) => {

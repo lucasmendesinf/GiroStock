@@ -239,6 +239,70 @@ check('manual: o botão "Emitir NF-e" fatura', bot4.s === 200 && ((await api('GE
 check('auditoria da regra de faturamento', (await prod.query(`SELECT 1 FROM audit_logs WHERE acao = 'faturamento_canal'`)).rows.length >= 3);
 await api('PATCH', `/master/empresas/${E}`, { recursos: { pdv: null, lanchonete: null, pedidos: null } }, MAS);
 
+console.log('\n# 7c. Faturar e gerar etiquetas em lote (site + Mercado Livre)');
+const MESIM = process.env.ME_SIM_URL || 'http://localhost:4996';
+const mesim = (m, r) => req(m, `${MESIM}${r}`);
+check('conecta o Melhor Envio', (await api('PUT', '/loja-virtual/envio/conta', { token: `token-simulado-e2e-${crypto.randomUUID()}`, sandbox: true }, A)).s === 200);
+check('remetente e serviços do Melhor Envio', (await api('PUT', '/loja-virtual/envio', { remetente: { nome: 'Loja Teste LTDA', telefone: '11999990000', email: 'contato@loja.com', documento: '11.222.333/0001-81', cep: '01310-100', logradouro: 'Av. Paulista', numero: '1000', bairro: 'Bela Vista', cidade: 'São Paulo', uf: 'SP' }, servicos: [1, 2, 3] }, A)).s === 200);
+check('Mercado Livre: faturar ao embalar; depois das etiquetas -> Embalado', (await api('PUT', '/loja-virtual/faturamento/mercado_livre', { quando: 'embalado', apos_lote: 'embalado' }, A)).s === 200);
+check('site: depois das etiquetas -> Enviado', (await api('PUT', '/loja-virtual/faturamento/loja_virtual', { apos_lote: 'enviado' }, A)).s === 200);
+check('etapa inválida para o Mercado Livre (enviado vem do Mercado Livre) -> 400', (await api('PUT', '/loja-virtual/faturamento/mercado_livre', { apos_lote: 'enviado' }, A)).s === 400);
+const vendaA = (await req('POST', `${SIM}/_sim/vendas`, { item_id: ITEM2, quantidade: 1 })).j;            // Mercado Envios
+const vendaB = (await req('POST', `${SIM}/_sim/vendas`, { item_id: ITEM2, quantidade: 1, modo: 'me1' })).j; // por conta do vendedor
+const vendaC = (await req('POST', `${SIM}/_sim/vendas`, { item_id: ITEM2, quantidade: 1, modo: 'full' })).j; // Full
+for (const v of [vendaA, vendaB, vendaC]) await req('POST', `${B}/api/webhooks/mercadolivre`, { topic: 'orders_v2', resource: `/orders/${v.id}`, user_id: 900001 });
+const pA = await ate(async () => (await lpv()).find((x) => x.ml.pedido === String(vendaA.id)));
+const pB = await ate(async () => (await lpv()).find((x) => x.ml.pedido === String(vendaB.id)));
+const pC = await ate(async () => (await lpv()).find((x) => x.ml.pedido === String(vendaC.id)));
+check('venda sem Mercado Envios: envio pela loja', pB && pB.ml.mercado_envios === false && pA.ml.mercado_envios === true, { pA: pA && pA.ml, pB: pB && pB.ml });
+check('venda sem Mercado Envios: etiqueta do Mercado Livre recusada com explicação', (await api('GET', `/loja-virtual/pedidos/${pB.id}/etiqueta-ml`, null, A)).s === 409);
+// pedido do site enviado por transportadora (SEDEX), copiado de uma venda: o lote so le o pedido
+const cols = (await prod.query(`SELECT column_name FROM information_schema.columns WHERE table_name = 'orders' AND column_name NOT IN ('id', 'numero', 'origem_externa_id', 'codigo_externo') AND column_name NOT LIKE 'ml\\_%'`)).rows.map((r) => r.column_name);
+const SITE = (await prod.query(
+  `INSERT INTO orders (numero, ${cols.join(', ')}) SELECT (SELECT MAX(numero) + 1 FROM orders WHERE tenant_id = $2), ${cols.map((c) => ({ origem: `'loja_virtual'`, frete_servico_id: '2', frete_servico_nome: `'Correios SEDEX'`, frete_custo: '21.5', pagamento_online: `'pix'`, status: `'em_preparo'` }[c] || c)).join(', ')}
+   FROM orders WHERE id = $1 RETURNING id, numero`, [pA.id, E])).rows[0];
+await prod.query(`INSERT INTO order_items (order_id, product_id, quantidade, preco_unitario, subtotal) SELECT $2, product_id, quantidade, preco_unitario, subtotal FROM order_items WHERE order_id = $1`, [pA.id, SITE.id]);
+const canc = (await lpv()).find((x) => x.situacao === 'cancelado');
+const IDS = [pA.id, pB.id, SITE.id, pC.id, canc.id];
+const prv = await api('POST', '/loja-virtual/lotes/previa', { pedidos: IDS }, A);
+const lp = (id) => prv.j.pedidos.find((x) => x.id === id);
+check('prévia: Mercado Envios -> etiqueta do Mercado Livre, sem custo', prv.s === 200 && lp(pA.id).etiqueta === 'mercado_livre' && lp(pA.id).custo === 0 && lp(pA.id).nota === 'emitir', prv.j);
+check('prévia: venda por conta do vendedor -> Melhor Envio, serviço mais barato cotado', lp(pB.id).etiqueta === 'melhor_envio' && lp(pB.id).custo > 0 && lp(pB.id).servico, lp(pB.id));
+check('prévia: site -> Melhor Envio com o custo da cotação do pedido', lp(SITE.id).etiqueta === 'melhor_envio' && lp(SITE.id).custo === 21.5, lp(SITE.id));
+check('prévia: Full e cancelado ficam de fora com o motivo', /Full/.test(lp(pC.id).problema) && /cancelado/.test(lp(canc.id).problema), [lp(pC.id), lp(canc.id)]);
+check('prévia: total do Melhor Envio', prv.j.prontos === 3 && prv.j.total_melhor_envio === Math.round((21.5 + lp(pB.id).custo) * 100) / 100, prv.j);
+check('gerar sem confirmar o valor -> 409', (await api('POST', '/loja-virtual/lotes', { pedidos: IDS }, A)).s === 409);
+const cxL = await api('POST', '/users', { nome: 'Caixa Lote', email: `cx.lote.${Date.now()}@girostock.local`, senha: 'Senha123!', perfil: 'Caixa/Operador', location_id: L.Lanchonete }, A);
+const TCXL = (await api('POST', '/auth/login', { email: cxL.j.email, senha: 'Senha123!' })).j.token;
+check('perfil sem a Loja virtual não gera lote -> 403', (await api('POST', '/loja-virtual/lotes/previa', { pedidos: IDS }, TCXL)).s === 403);
+check('mais de 50 pedidos -> 400', (await api('POST', '/loja-virtual/lotes/previa', { pedidos: Array.from({ length: 51 }, () => crypto.randomUUID()) }, A)).s === 400);
+const meAntes = (await mesim('GET', '/_sim/envios')).j.length;
+const ini = await api('POST', '/loja-virtual/lotes', { pedidos: IDS, valor_confirmado: prv.j.total_melhor_envio }, A);
+check('gerar: começa em segundo plano', ini.s === 202 && ini.j.situacao === 'processando', ini.j);
+check('outro lote ao mesmo tempo -> 409', (await api('POST', '/loja-virtual/lotes', { pedidos: IDS, valor_confirmado: prv.j.total_melhor_envio }, A)).s === 409);
+const fim = await ate(async () => { const l = (await api('GET', `/loja-virtual/lotes/${ini.j.id}`, null, A)).j; return l.situacao !== 'processando' ? l : null; }, 90000);
+const lr = (id) => fim.pedidos.find((x) => x.id === id);
+check('lote pronto: 3 pedidos prontos, 2 de fora', fim && fim.situacao === 'pronto' && fim.prontos === 3 && fim.com_problema === 2, fim);
+const pdfL = await fetch(`${B}/api/loja-virtual/lotes/${ini.j.id}/pdf`, { headers: { authorization: `Bearer ${A}` } });
+const bufL = Buffer.from(await pdfL.arrayBuffer());
+check('PDF único: etiqueta + DANFE de cada pedido (6 páginas ou mais)', pdfL.status === 200 && bufL.slice(0, 5).toString() === '%PDF-' && fim.paginas >= 6, { s: pdfL.status, paginas: fim.paginas });
+const det = async (id) => (await api('GET', `/loja-virtual/pedidos/${id}`, null, A)).j;
+const dA = await det(pA.id); const dB = await det(pB.id); const dS = await det(SITE.id);
+check('Mercado Envios: nota autorizada, XML no Mercado Livre e pedido Embalado', dA.faturado && dA.ml.nota_enviada_em && dA.status === 'pronto', { st: dA.status, f: dA.faturado, ml: dA.ml });
+check('venda por conta do vendedor: nota, etiqueta do Melhor Envio comprada e pedido Embalado', dB.faturado && dB.frete && dB.frete.etiqueta && dB.status === 'pronto', { st: dB.status, frete: dB.frete });
+check('site: nota, etiqueta do Melhor Envio e pedido Enviado (etapa escolhida), com rastreio', dS.faturado && dS.status === 'saiu_entrega' && dS.rastreio && dS.rastreio.codigo, { st: dS.status, r: dS.rastreio });
+check('Full e cancelado não mudaram', (await det(pC.id)).status === 'novo' && (await det(canc.id)).status === 'cancelado');
+check('duas etiquetas compradas no Melhor Envio', (await mesim('GET', '/_sim/envios')).j.length === meAntes + 2);
+// gerar de novo (reimprimir): nada e comprado nem emitido outra vez
+const prv2 = (await api('POST', '/loja-virtual/lotes/previa', { pedidos: [pA.id, pB.id] }, A)).j;
+check('reimprimir: etiqueta já comprada não cobra de novo', prv2.total_melhor_envio === 0 && prv2.pedidos.find((x) => x.id === pB.id).ja_tem_etiqueta && prv2.pedidos.find((x) => x.id === pA.id).nota === 'tem', prv2);
+const ini2 = await api('POST', '/loja-virtual/lotes', { pedidos: [pA.id, pB.id], valor_confirmado: 0 }, A);
+const fim2 = await ate(async () => { const l = (await api('GET', `/loja-virtual/lotes/${ini2.j.id}`, null, A)).j; return l.situacao !== 'processando' ? l : null; }, 60000);
+check('reimprimir: PDF de novo, sem nova etiqueta nem nova nota', fim2 && fim2.prontos === 2 && (await mesim('GET', '/_sim/envios')).j.length === meAntes + 2
+  && Number((await prod.query(`SELECT COUNT(*) FROM notas_fiscais WHERE order_id = ANY($1::uuid[]) AND modelo = 55`, [[pA.id, pB.id]])).rows[0].count) === 2, fim2);
+check('lote de outra empresa/inexistente -> 404', (await api('GET', `/loja-virtual/lotes/${crypto.randomUUID()}`, null, A)).s === 404);
+check('auditoria do lote e das etiquetas', (await prod.query(`SELECT 1 FROM audit_logs WHERE acao = 'lote_etiquetas'`)).rows.length === 2);
+
 console.log('\n# 8. Token, permissões e desconectar');
 await prod.query(`UPDATE ml_contas SET expira_em = now() WHERE tenant_id = $1`, [E]);
 const antes = (await sim('GET', '/_sim/eventos')).j.filter((e) => e.tipo === 'token_renovado').length;
@@ -251,6 +315,7 @@ check('trocar o estoque do Mercado Livre para outro estabelecimento', ((r) => r.
 const aud = (await prod.query(`SELECT DISTINCT acao FROM audit_logs WHERE acao LIKE 'ml_%'`)).rows.map((r) => r.acao);
 check('auditoria (conectar, publicar, pausar, regra de categoria)', ['ml_conectar', 'ml_anuncio_publicar', 'ml_anuncio_pausar', 'ml_categoria_regra'].every((a) => aud.includes(a)), aud);
 check('desconectar', ((r) => r.s === 200 && r.j.conectado === false)(await api('DELETE', '/mercado-livre/conta', null, A)));
+check('lote com a conta desconectada: a prévia já avisa', /conecte a conta do Mercado Livre/.test(((await api('POST', '/loja-virtual/lotes/previa', { pedidos: [pA.id] }, A)).j.pedidos || [{}])[0].problema || ''));
 
 console.log(`\n${pass} ok, ${fail} falha(s)`);
 await prod.end();

@@ -85,11 +85,13 @@ async function importar(tenantId, mlPedidoId) {
     }, { externo: { externo_id: String(p.id), codigo_externo: String(p.pack_id || p.id) } });
     orderId = r.orderId;
     await client.query(
-      `UPDATE orders SET lv_fluxo = 'ecommerce', pagamento_online = 'mercado_livre', pagamento_status = 'aprovado', frete_servico_nome = 'Mercado Envios',
+      `UPDATE orders SET lv_fluxo = 'ecommerce', pagamento_online = 'mercado_livre', pagamento_status = 'aprovado',
+              frete_servico_nome = CASE WHEN $12 IN ('me1', 'custom', 'not_specified', 'sem_envio') THEN NULL ELSE 'Mercado Envios' END,
               frete_destino = $2, ml_pack_id = $3, ml_shipment_id = $4, ml_envio_status = $5, ml_envio_substatus = $6, ml_logistica = $7,
-              ml_tarifa = $8, ml_frete_vendedor = $9, ml_comprador = $10, rastreio_codigo = $11 WHERE id = $1`,
+              ml_tarifa = $8, ml_frete_vendedor = $9, ml_comprador = $10, rastreio_codigo = $11, ml_envio_modo = $12 WHERE id = $1`,
       [orderId, JSON.stringify(destino), p.pack_id ? String(p.pack_id) : null, envio ? String(envio.id) : null, envio ? envio.status : null, envio ? envio.substatus || null : null,
-        envio ? envio.logistic_type || null : null, tarifa, freteVendedor, (p.buyer && p.buyer.nickname) || null, envio ? envio.tracking_number || null : null]
+        envio ? envio.logistic_type || null : null, tarifa, freteVendedor, (p.buyer && p.buyer.nickname) || null, envio ? envio.tracking_number || null : null,
+        envio ? envio.mode || 'me2' : 'sem_envio']
     );
     await client.query('COMMIT');
   } catch (err) {
@@ -123,7 +125,8 @@ async function atualizar(tenantId, o, p, tk) {
   if (!o.ml_shipment_id) return;
   const e = await ml.envio(tk, o.ml_shipment_id).catch(() => null);
   if (!e) return;
-  await db().query(`UPDATE orders SET ml_envio_status = $2, ml_envio_substatus = $3, rastreio_codigo = COALESCE($4, rastreio_codigo) WHERE id = $1`, [o.id, e.status, e.substatus || null, e.tracking_number || null]);
+  await db().query(`UPDATE orders SET ml_envio_status = $2, ml_envio_substatus = $3, rastreio_codigo = COALESCE($4, rastreio_codigo), ml_envio_modo = COALESCE(ml_envio_modo, $5) WHERE id = $1`, [o.id, e.status, e.substatus || null, e.tracking_number || null, e.mode || null]);
+  if (!usaMercadoEnvios(o)) return; // envio por conta do vendedor: a etiqueta e o andamento sao do GiroStock (Melhor Envio)
   const alvo = e.status === 'delivered' ? 'finalizado' : e.status === 'shipped' ? 'saiu_entrega' : null;
   if (!alvo) return;
   // anda as etapas que faltam (a nota sai ao embalar, se a loja emite NF-e)
@@ -153,11 +156,15 @@ async function enviarNota(tenantId, orderId) {
   }
 }
 
+// A etiqueta e do Mercado Livre (Mercado Envios: coleta, agencia ou Flex)? Full: o Mercado Livre envia (sem etiqueta).
+// me1/custom/sem envio: o vendedor envia por conta propria -> etiqueta do Melhor Envio pelo GiroStock.
+const usaMercadoEnvios = (o) => !!o.ml_shipment_id && !['me1', 'custom', 'not_specified', 'sem_envio'].includes(o.ml_envio_modo || 'me2');
+
 // PDF da etiqueta do Mercado Envios.
 async function etiqueta(tenantId, orderId) {
   const o = (await db().query(`SELECT * FROM orders WHERE id = $1 AND tenant_id = $2 AND origem = 'mercado_livre'`, [orderId, tenantId])).rows[0];
   if (!o) throw new HttpError(404, 'pedido do Mercado Livre não encontrado');
-  if (!o.ml_shipment_id) throw new HttpError(409, 'esta venda não usa o Mercado Envios');
+  if (!usaMercadoEnvios(o)) throw new HttpError(409, 'esta venda não usa o Mercado Envios: a etiqueta sai pelo Melhor Envio (Faturar e gerar etiquetas)');
   if (o.ml_logistica === 'fulfillment') throw new HttpError(409, 'venda do Full: quem envia é o Mercado Livre');
   const tk = await mlSvc.token(tenantId);
   try {
@@ -205,4 +212,4 @@ async function receberAviso(corpo) {
   return { ok: true };
 }
 
-module.exports = { importar, atualizar, enviarNota, etiqueta, varrerEmpresa, receberAviso };
+module.exports = { importar, atualizar, enviarNota, etiqueta, varrerEmpresa, receberAviso, usaMercadoEnvios };

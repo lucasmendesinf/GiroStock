@@ -40,19 +40,32 @@ export default function Faturamento() {
       </div>
 
       <div className="card form-stack">
-        <h3 style={{ margin: 0 }}>Quando faturar em cada canal</h3>
-        <p className="muted" style={{ margin: 0 }}>Cada canal de venda tem a sua regra: faturar assim que a venda entrar, numa etapa do pedido, ou só pelo botão.</p>
+        <h3 style={{ margin: 0 }}>Regras de cada canal</h3>
+        <p className="muted" style={{ margin: 0 }}>
+          Cada canal de venda tem a sua operação: quando a nota sai (assim que a venda entrar, numa etapa do pedido ou só pelo botão) e em que etapa o
+          pedido fica depois de "Faturar e gerar etiquetas" (Pedidos do site).
+        </p>
         {d.canais.length === 0 && <p className="muted">Nenhum canal de venda liberado.</p>}
         {d.canais.map((c) => (
           <div key={c.chave} className="fat-canal">
             <div className="fat-canal-nome"><b>{c.nome}</b><div className="celula-sub">{c.dica}</div></div>
-            <select aria-label={`Quando faturar: ${c.nome}`} value={c.quando} disabled={salvando || !d.nfe_ligada}
-              onChange={(ev) => salvar(`/loja-virtual/faturamento/${c.chave}`, { quando: ev.target.value }, `${c.nome}: regra salva`)}>
-              {c.opcoes.map((o) => <option key={o.chave} value={o.chave}>{o.nome}{o.chave === c.padrao ? ' (padrão)' : ''}</option>)}
-            </select>
+            <div className="fat-canal-regras">
+              <label className="fat-rotulo">Quando faturar
+                <select aria-label={`Quando faturar: ${c.nome}`} value={c.quando} disabled={salvando || !d.nfe_ligada}
+                  onChange={(ev) => salvar(`/loja-virtual/faturamento/${c.chave}`, { quando: ev.target.value }, `${c.nome}: regra salva`)}>
+                  {c.opcoes.map((o) => <option key={o.chave} value={o.chave}>{o.nome}{o.chave === c.padrao ? ' (padrão)' : ''}</option>)}
+                </select>
+              </label>
+              <label className="fat-rotulo">Depois de gerar as etiquetas, marcar como
+                <select aria-label={`Depois das etiquetas: ${c.nome}`} value={c.apos_lote} disabled={salvando}
+                  onChange={(ev) => salvar(`/loja-virtual/faturamento/${c.chave}`, { apos_lote: ev.target.value }, `${c.nome}: etapa salva`)}>
+                  {c.opcoes_apos.map((o) => <option key={o.chave} value={o.chave}>{o.nome}{o.chave === c.apos_padrao ? ' (padrão)' : ''}</option>)}
+                </select>
+              </label>
+            </div>
           </div>
         ))}
-        {!d.nfe_ligada && d.canais.length > 0 && <p className="muted" style={{ margin: 0 }}>Ligue a NF-e acima para escolher.</p>}
+        {!d.nfe_ligada && d.canais.length > 0 && <p className="muted" style={{ margin: 0 }}>Ligue a NF-e acima para escolher quando faturar.</p>}
       </div>
     </div>
   );

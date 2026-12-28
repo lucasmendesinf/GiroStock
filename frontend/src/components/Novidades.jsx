@@ -13,7 +13,23 @@ const area = (user, a) => !!(user.areas && user.areas[a]);
 const adminRelatorios = (user) => user.perfil === 'Administrador' && area(user, 'Relatorios');
 const importaIfood = (user) => temModulo(user, 'delivery_apps') && area(user, 'Configuracoes');
 const montaReceita = (user) => temModulo(user, 'lanchonete') && area(user, 'EditarProdutos');
+// Loja online com NF-e: quem cuida dos pedidos do site (Loja virtual) e tem a Nota fiscal
+const lojaComNota = (user) => temModulo(user, 'loja_virtual') && temModulo(user, 'nota_fiscal') && area(user, 'LojaVirtual');
 const NOVIDADES = [
+  {
+    id: 'faturamento-lote-2026-12',
+    titulo: 'Notas e etiquetas de todos os pedidos de uma vez',
+    pode: lojaComNota,
+    itens: [
+      ['📦', 'Faturar e gerar etiquetas', 'Em Loja virtual › Pedidos do site, marque os pedidos (ou "Selecionar todos prontos para embalar") e clique em "Faturar e gerar etiquetas": as notas saem e vem um PDF só, com a etiqueta e o DANFE de cada caixa, na ordem dos pedidos.'],
+      ['🏷️', 'Cada etiqueta no lugar certo', 'Venda do Mercado Livre com Mercado Envios: etiqueta do Mercado Livre. Loja própria e venda do Mercado Livre por sua conta: etiqueta do Melhor Envio, com o valor mostrado antes para você confirmar.', (user) => temModulo(user, 'mercado_livre')],
+      ['🏷️', 'Etiqueta do Melhor Envio', 'A etiqueta de cada pedido é comprada no Melhor Envio, com o valor total mostrado antes para você confirmar.', (user) => !temModulo(user, 'mercado_livre')],
+      ['🧾', 'Quando a nota sai, você escolhe', 'Em Loja virtual › Nota fiscal, cada canal tem a sua regra: faturar assim que a venda entrar, numa etapa do pedido ou só pelo botão. No Mercado Livre dá para faturar sozinho na entrada: a nota vai para lá e o pedido aparece como "Faturado".'],
+      ['➡️', 'A etapa depois das etiquetas', 'Também em Loja virtual › Nota fiscal: escolha em que etapa o pedido fica depois de gerar as etiquetas (por exemplo, "Embalado"), do jeito da sua operação.'],
+    ],
+    destino: ['/loja-virtual/pedidos', null],
+    botao: 'Ir para Pedidos do site',
+  },
   {
     id: 'adicionais-ifood-2026-12',
     titulo: 'Adicionais do iFood no GiroStock',

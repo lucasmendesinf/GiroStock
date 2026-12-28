@@ -87,10 +87,17 @@ async function etiqueta(token, envioId) {
   return chamar('GET', '/shipment_labels', { token, query: { shipment_ids: envioId, response_type: 'pdf' }, bruto: true });
 }
 // XML da NF-e para o Mercado Livre (vai para o pack; sem pack, o proprio pedido)
+// Rastreio do vendedor (envio por conta propria):
+//  - me1: notificacao do vendedor (V2). service_id do Mercado Envios 1 no Brasil = 11.
+//  - custom (envio personalizado): PUT no envio com o comprador (receiver_id).
+const SERVICO_ME1 = 11;
+const avisarEnvioMe1 = (token, envioId, corpo) => chamar('POST', `/v2/shipments/${encodeURIComponent(envioId)}/seller_notifications`, { token, json: corpo });
+const atualizarEnvioPersonalizado = (token, envioId, campos) => chamar('PUT', `/shipments/${encodeURIComponent(envioId)}`, { token, json: campos });
+
 const enviarNota = (token, packId, xml, chave) => chamar('POST', `/packs/${encodeURIComponent(packId)}/fiscal_documents`, { token, arquivo: { campo: 'fiscal_document', nome: `${chave || 'nfe'}.xml`, tipo: 'text/xml', conteudo: xml } });
 
 module.exports = {
-  pedido, buscarPedidos, envio, faturamento, etiqueta, enviarNota,
+  pedido, buscarPedidos, envio, faturamento, etiqueta, enviarNota, avisarEnvioMe1, atualizarEnvioPersonalizado, SERVICO_ME1,
   SITE, configurado, credenciais, urlAutorizacao, trocarCodigo, renovar, eu,
   sugerirCategorias, categoria, atributosDaCategoria, comissao, validar, publicar, descricao, atualizar, varios, ErroPlataforma,
 };

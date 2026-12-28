@@ -13,6 +13,9 @@
 // Controle: GET /_sim/itens | GET /_sim/eventos | POST /_sim/itens/{id}/moderar (under_review) | /encerrar | POST /_sim/reset
 // Vendas (etapa 3): POST /_sim/vendas { item_id, quantidade, cpf?, cep? } cria uma venda paga com Mercado Envios;
 //   POST /_sim/envios/{id}/enviar | /entregar; POST /_sim/vendas/{id}/cancelar; GET /_sim/notas (XML recebidos).
+// Rastreio do vendedor (envio por conta propria), com as regras da documentacao do Mercado Livre:
+//   me1: POST /v2/shipments/{id}/seller_notifications; custom: PUT /shipments/{id}. GET /_sim/avisos-envio (o que chegou);
+//   POST /_sim/falhar-aviso { vezes } faz as proximas notificacoes devolverem 503.
 // A etiqueta (/shipment_labels) so sai depois do XML da NF-e (como no Mercado Livre para vendedor com CNPJ).
 // CEP (ViaCEP de mentira, para a nota): GET /ws/{cep}/json/ (VIACEP_URL=http://localhost:4994).
 import http from 'node:http';
@@ -30,7 +33,7 @@ async function pdfSimulado(texto) {
 const PORTA = Number(process.env.SIM_PORT || 4994);
 const USUARIO = { id: 900001, nickname: 'LOJA_TESTE_GIRO', email: 'loja.teste@mercadolivre.sim', site_id: 'MLB' };
 let estado;
-function reset() { estado = { codigos: new Map(), acessos: new Map(), refresh: new Map(), itens: new Map(), descricoes: new Map(), eventos: [], seq: 1000, pedidos: new Map(), envios: new Map(), notas: new Map(), seqPedido: 2000000000, seqEnvio: 40000000 }; }
+function reset() { estado = { codigos: new Map(), acessos: new Map(), refresh: new Map(), itens: new Map(), descricoes: new Map(), eventos: [], seq: 1000, pedidos: new Map(), envios: new Map(), notas: new Map(), avisos: [], falharAviso: 0, seqPedido: 2000000000, seqEnvio: 40000000 }; }
 reset();
 const rnd = () => crypto.randomBytes(12).toString('hex');
 const CATS = {
@@ -109,6 +112,8 @@ http.createServer(async (req, res) => {
   }
   m = /^\/ws\/(\d{8})\/json\/?$/.exec(p);
   if (m) return responder(res, 200, CEPS[m[1]] ? { cep: m[1], ...CEPS[m[1]] } : { erro: true });
+  if (p === '/_sim/avisos-envio') return responder(res, 200, estado.avisos);
+  if (p === '/_sim/falhar-aviso' && req.method === 'POST') { estado.falharAviso = Number((await corpo(req)).vezes || 1); return responder(res, 200, { ok: true }); }
   if (p === '/_sim/notas') return responder(res, 200, [...estado.notas.entries()].map(([id, xml]) => ({ id, xml })));
   if (p === '/_sim/vendas' && req.method === 'POST') {
     const b = await corpo(req);
@@ -125,8 +130,9 @@ http.createServer(async (req, res) => {
     const cidade = CEPS[cep] || { localidade: 'Rio de Janeiro', uf: 'RJ' };
     estado.envios.set(String(envioId), {
       // b.modo: 'me1' (envio por conta do vendedor) ou 'full'; padrao Mercado Envios (agencia)
-      id: envioId, order_id: pedidoId, status: 'ready_to_ship', substatus: b.modo === 'me1' ? null : 'invoice_pending', mode: b.modo === 'me1' ? 'me1' : 'me2',
-      logistic_type: b.modo === 'full' ? 'fulfillment' : b.modo === 'me1' ? 'default' : 'drop_off', tracking_number: null,
+      id: envioId, order_id: pedidoId, status: 'ready_to_ship', substatus: ['me1', 'custom'].includes(b.modo) ? null : 'invoice_pending', mode: ['me1', 'custom'].includes(b.modo) ? b.modo : 'me2',
+      logistic_type: b.modo === 'full' ? 'fulfillment' : ['me1', 'custom'].includes(b.modo) ? 'default' : 'drop_off', tracking_number: null,
+      receiver_id: 77001, sender_id: USUARIO.id, date_created: new Date().toISOString(), site_id: 'MLB',
       receiver_address: { receiver_name: 'Marina Compradora', receiver_phone: '21988887777', street_name: 'Rua do Ouvidor', street_number: '50', comment: 'Apto 101',
         zip_code: cep, city: { name: cidade.localidade }, state: { id: `BR-${cidade.uf}`, name: cidade.uf }, neighborhood: { name: 'Centro' } },
       shipping_option: { name: 'Padrão', cost: 0, list_cost: b.frete_vendedor ? Number(b.frete_vendedor) : 0 },
@@ -200,7 +206,44 @@ http.createServer(async (req, res) => {
     const { cpf, ...pub } = o;
     return responder(res, 200, pub);
   }
+  // me1: notificacao do vendedor (V2). Regras da documentacao: service_id do pais (MLB = 11), date ISO, substatus sempre
+  // presente (null JSON), tracking_number e tracking_url juntos, delivered/not_delivered finalizam, "shipped" antes do resto.
+  m = /^\/v2\/shipments\/(\d+)\/seller_notifications$/.exec(p);
+  if (m && req.method === 'POST') {
+    const e = estado.envios.get(m[1]);
+    if (!e) return responder(res, 404, { message: 'shipment not found' });
+    if (estado.falharAviso > 0) { estado.falharAviso--; return responder(res, 503, { message: 'service unavailable' }); }
+    const b = await corpo(req);
+    const erro = (st, code, message) => responder(res, st, { status_code: st, error_code: code, message, timestamp: new Date().toISOString(), request_id: rnd() });
+    if (e.sender_id !== USUARIO.id) return erro(403, 'forbidden_client', 'caller.id is not shipment sender');
+    if (e.mode !== 'me1') return erro(400, 'shipment_mode_is_not_me1', 'Shipment mode is not ME1');
+    const pl = b.payload || {};
+    if (pl.service_id !== 11 || !pl.date || Number.isNaN(Date.parse(pl.date)) || !('substatus' in b) || b.substatus === 'null'
+      || !['shipped', 'delivered', 'not_delivered'].includes(b.status) || !!b.tracking_number !== !!b.tracking_url) return erro(400, 'invalid_seller_json_format', 'Invalid json format from seller');
+    if (Date.parse(pl.date) < Date.parse(e.date_created) - 1000) return erro(400, 'event_date_before_shipment_creation_date', 'Date value predates the shipment');
+    if (['delivered', 'not_delivered'].includes(e.status) || (b.status !== 'shipped' && e.status !== 'shipped') || (b.status === 'shipped' && b.substatus !== null && e.status !== 'shipped')) return erro(403, 'bad_request', 'Status-substatus not allowed');
+    e.status = b.status; e.substatus = b.substatus;
+    if (b.tracking_number) { e.tracking_number = b.tracking_number; e.tracking_url = b.tracking_url; }
+    estado.avisos.push({ envio: e.id, via: 'seller_notifications', status: b.status, substatus: b.substatus, tracking_number: b.tracking_number || null, tracking_url: b.tracking_url || null });
+    return responder(res, 200, { status: 'OK' });
+  }
   m = /^\/shipments\/(\d+)$/.exec(p);
+  // custom (envio personalizado): PUT com receiver_id; pending -> shipped (exige tracking_number) -> delivered
+  if (m && req.method === 'PUT') {
+    const e = estado.envios.get(m[1]);
+    if (!e) return responder(res, 404, { message: 'shipment not found' });
+    if (estado.falharAviso > 0) { estado.falharAviso--; return responder(res, 503, { message: 'service unavailable' }); }
+    const b = await corpo(req);
+    if (e.mode !== 'custom') return responder(res, 400, { message: 'only custom shipments can be updated' });
+    if (Number(b.receiver_id) !== e.receiver_id) return responder(res, 400, { message: 'invalid receiver_id' });
+    if (e.status === 'cancelled') return responder(res, 400, { message: 'shipment cancelled' });
+    if (b.status === 'shipped' && !b.tracking_number) return responder(res, 400, { message: 'tracking_number is required' });
+    if (b.status && !['shipped', 'delivered'].includes(b.status)) return responder(res, 400, { message: 'invalid status' });
+    if (b.status) e.status = b.status;
+    if (b.tracking_number) e.tracking_number = String(b.tracking_number);
+    estado.avisos.push({ envio: e.id, via: 'put', status: b.status || null, tracking_number: b.tracking_number || null, speed: b.speed || null });
+    return responder(res, 200, e);
+  }
   if (m) { const e = estado.envios.get(m[1]); return e ? responder(res, 200, e) : responder(res, 404, { message: 'shipment not found' }); }
   if (p === '/shipment_labels') {
     const e = estado.envios.get(String(q.shipment_ids));

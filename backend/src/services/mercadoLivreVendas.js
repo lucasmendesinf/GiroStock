@@ -7,6 +7,8 @@
 //  - Etiqueta do Mercado Envios: o PDF vem do Mercado Livre. Quando o Mercado Livre marca o envio como enviado/entregue,
 //    o pedido acompanha (vira venda ao sair, com a tarifa do Mercado Livre como taxa da forma de pagamento).
 //  - Venda cancelada no Mercado Livre: o pedido e cancelado no GiroStock (e a NF-e, se houver).
+//  - Venda enviada pela loja (me1 / envio personalizado, etiqueta do Melhor Envio): o GiroStock informa ao Mercado Livre
+//    "a caminho" com o rastreio e depois "entregue" (avisarEnvio). Obrigatorio no me1, sob pena de penalidade.
 const pool = require('../db/pool');
 const ml = require('../integracoes/mercadolivre');
 const mlSvc = require('./mercadoLivre');
@@ -125,7 +127,9 @@ async function atualizar(tenantId, o, p, tk) {
   if (!o.ml_shipment_id) return;
   const e = await ml.envio(tk, o.ml_shipment_id).catch(() => null);
   if (!e) return;
-  await db().query(`UPDATE orders SET ml_envio_status = $2, ml_envio_substatus = $3, rastreio_codigo = COALESCE($4, rastreio_codigo), ml_envio_modo = COALESCE(ml_envio_modo, $5) WHERE id = $1`, [o.id, e.status, e.substatus || null, e.tracking_number || null, e.mode || null]);
+  // o rastreio do Mercado Livre so vale no Mercado Envios (no envio pela loja, o codigo e o da etiqueta do Melhor Envio)
+  const peloMl = usaMercadoEnvios({ ...o, ml_envio_modo: o.ml_envio_modo || e.mode || null });
+  await db().query(`UPDATE orders SET ml_envio_status = $2, ml_envio_substatus = $3, rastreio_codigo = CASE WHEN $6 THEN COALESCE($4, rastreio_codigo) ELSE rastreio_codigo END, ml_envio_modo = COALESCE(ml_envio_modo, $5) WHERE id = $1`, [o.id, e.status, e.substatus || null, e.tracking_number || null, e.mode || null, peloMl]);
   if (!usaMercadoEnvios(o)) return; // envio por conta do vendedor: a etiqueta e o andamento sao do GiroStock (Melhor Envio)
   const alvo = e.status === 'delivered' ? 'finalizado' : e.status === 'shipped' ? 'saiu_entrega' : null;
   if (!alvo) return;
@@ -174,6 +178,79 @@ async function etiqueta(tenantId, orderId) {
   }
 }
 
+// ---------- Rastreio das vendas enviadas pela loja ----------
+// O que o Mercado Livre deve saber agora: saiu_entrega -> shipped (com o rastreio, quando houver); finalizado -> delivered.
+const MODOS_AVISO = ['me1', 'custom'];
+const MAX_TENTATIVAS = 8;
+const meApi = () => require('../integracoes/melhorenvio');
+
+// Informa ao Mercado Livre o que falta (idempotente). manual: pedido de quem opera (ignora a espera entre tentativas).
+// Devolve { situacao: 'informado' | 'em_dia' | 'sem_aviso' | 'erro', mensagem? }.
+async function avisarEnvio(tenantId, orderId, { manual = false } = {}) {
+  const o = (await db().query(`SELECT * FROM orders WHERE id = $1 AND tenant_id = $2 AND origem = 'mercado_livre'`, [orderId, tenantId])).rows[0];
+  if (!o || !o.ml_shipment_id || !MODOS_AVISO.includes(o.ml_envio_modo)) return { situacao: 'sem_aviso' };
+  const alvo = o.status === 'finalizado' ? 'delivered' : o.status === 'saiu_entrega' ? 'shipped' : null;
+  if (!alvo || o.ml_aviso_status === 'delivered') return { situacao: 'em_dia' };
+  const codigo = o.rastreio_codigo || null;
+  const url = codigo ? (o.rastreio_url || meApi().urlRastreio(codigo)) : null;
+  const faltaEnviado = o.ml_aviso_status !== 'shipped';
+  const faltaCodigo = !!codigo && o.ml_aviso_codigo !== codigo;
+  // envio personalizado: "a caminho" exige o rastreio (sem ele, espera o codigo; "entregue" vai mesmo sem)
+  const personalizado = o.ml_envio_modo === 'custom';
+  if (!(alvo === 'delivered' || faltaCodigo || (faltaEnviado && (!personalizado || codigo)))) return { situacao: 'em_dia' };
+  // trava curta (aviso na hora + varredura ao mesmo tempo)
+  const trava = await db().query(
+    `UPDATE orders SET ml_aviso_tentando_em = now() WHERE id = $1 AND (ml_aviso_tentando_em IS NULL OR ml_aviso_tentando_em < now() - interval '2 minutes') RETURNING id`, [o.id]
+  );
+  if (!trava.rowCount) return { situacao: 'em_dia' };
+  let informado = o.ml_aviso_status;
+  let codigoInformado = o.ml_aviso_codigo;
+  try {
+    const tk = await mlSvc.token(tenantId);
+    const agora = new Date().toISOString();
+    const rastreio = codigo ? { tracking_number: codigo, tracking_url: url } : {}; // sempre os dois juntos
+    if (personalizado) {
+      const env = await ml.envio(tk, o.ml_shipment_id);
+      const receiver_id = env.receiver_id;
+      if ((faltaEnviado && codigo) || (faltaCodigo && !faltaEnviado)) {
+        await ml.atualizarEnvioPersonalizado(tk, o.ml_shipment_id, faltaEnviado
+          ? { status: 'shipped', tracking_number: codigo, receiver_id, ...(o.frete_prazo_dias ? { speed: Number(o.frete_prazo_dias) * 24 } : {}), comments: `Pedido nº ${o.numero} (GiroStock)` }
+          : { tracking_number: codigo, receiver_id });
+        informado = 'shipped'; codigoInformado = codigo;
+      }
+      if (alvo === 'delivered') { await ml.atualizarEnvioPersonalizado(tk, o.ml_shipment_id, { status: 'delivered', receiver_id }); informado = 'delivered'; }
+    } else {
+      const notificar = (status) => ml.avisarEnvioMe1(tk, o.ml_shipment_id, {
+        payload: { service_id: ml.SERVICO_ME1, comment: status === 'delivered' ? 'Entregue ao comprador' : `Enviado pela loja${o.transportadora ? ` (${o.transportadora})` : ''}`, date: agora },
+        ...rastreio, status, substatus: null,
+      });
+      // "a caminho" sempre antes de "entregue"; o rastreio pode ir em qualquer notificacao
+      if (faltaEnviado || (faltaCodigo && alvo === 'shipped')) { await notificar('shipped'); informado = 'shipped'; codigoInformado = codigo || codigoInformado; }
+      if (alvo === 'delivered') { await notificar('delivered'); informado = 'delivered'; codigoInformado = codigo || codigoInformado; }
+    }
+    await db().query(
+      `UPDATE orders SET ml_aviso_status = $2, ml_aviso_codigo = $3, ml_aviso_em = now(), ml_aviso_erro = NULL, ml_aviso_erro_em = NULL, ml_aviso_tentativas = 0, ml_aviso_tentando_em = NULL WHERE id = $1`,
+      [o.id, informado, codigoInformado]
+    );
+    await logAudit(db(), { tenantId, usuarioId: null, acao: 'ml_rastreio_informado', recurso: 'orders', recursoId: o.id, detalhes: { numero: o.numero, status: informado, rastreio: codigoInformado || null } });
+    return { situacao: 'informado' };
+  } catch (err) {
+    // guarda o que ja foi aceito (ex.: "a caminho" foi, "entregue" falhou) e o erro, para tentar de novo
+    await db().query(
+      `UPDATE orders SET ml_aviso_status = $2, ml_aviso_codigo = $3, ml_aviso_erro = $4, ml_aviso_erro_em = now(),
+              ml_aviso_tentativas = CASE WHEN $5 THEN 1 ELSE ml_aviso_tentativas + 1 END, ml_aviso_tentando_em = NULL WHERE id = $1`,
+      [o.id, informado, codigoInformado, String(err.message).slice(0, 400), manual]
+    ).catch(() => {});
+    return { situacao: 'erro', mensagem: err.message };
+  }
+}
+
+// Tenta logo depois de a loja enviar/entregar (sem travar quem clicou); a varredura garante o resto.
+function avisarEnvioDepois(tenantId, o) {
+  if (!o || o.origem !== 'mercado_livre' || !MODOS_AVISO.includes(o.ml_envio_modo)) return;
+  setImmediate(() => { avisarEnvio(tenantId, o.id).catch((err) => console.error('mercado livre: rastreio', err.message)); });
+}
+
 // Varredura de uma empresa: vendas dos ultimos 3 dias, andamento das abertas e XML pendente.
 async function varrerEmpresa(tenantId) {
   const conta = (await db().query(`SELECT * FROM ml_contas WHERE tenant_id = $1`, [tenantId])).rows[0];
@@ -193,6 +270,16 @@ async function varrerEmpresa(tenantId) {
        AND EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.order_id = o.id AND n.modelo = 55 AND n.situacao = 'autorizada') LIMIT 50`, [tenantId]
   )).rows;
   for (const o of semNota) await enviarNota(tenantId, o.id);
+  // rastreio que falta informar (ou que falhou: espera mais a cada tentativa, ate MAX_TENTATIVAS)
+  const semAviso = (await db().query(
+    `SELECT id FROM orders WHERE tenant_id = $1 AND origem = 'mercado_livre' AND ml_envio_modo = ANY($2::text[]) AND ml_shipment_id IS NOT NULL
+       AND status IN ('saiu_entrega', 'finalizado') AND ml_aviso_status IS DISTINCT FROM 'delivered'
+       AND (ml_aviso_status IS NULL OR status = 'finalizado' OR (rastreio_codigo IS NOT NULL AND rastreio_codigo IS DISTINCT FROM ml_aviso_codigo))
+       AND ml_aviso_tentativas < $3 AND (ml_aviso_erro_em IS NULL OR ml_aviso_erro_em < now() - make_interval(mins => 15 * ml_aviso_tentativas))
+       AND atualizado_em > now() - interval '60 days'
+     ORDER BY atualizado_em LIMIT 50`, [tenantId, MODOS_AVISO, MAX_TENTATIVAS]
+  )).rows;
+  for (const o of semAviso) await avisarEnvio(tenantId, o.id);
 }
 
 // Aviso do Mercado Livre: { topic, resource, user_id }. So uma dica: os dados vem da API com o token da empresa.
@@ -212,4 +299,4 @@ async function receberAviso(corpo) {
   return { ok: true };
 }
 
-module.exports = { importar, atualizar, enviarNota, etiqueta, varrerEmpresa, receberAviso, usaMercadoEnvios };
+module.exports = { importar, atualizar, enviarNota, etiqueta, varrerEmpresa, receberAviso, usaMercadoEnvios, avisarEnvio, avisarEnvioDepois, MODOS_AVISO };

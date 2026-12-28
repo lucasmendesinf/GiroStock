@@ -303,6 +303,53 @@ check('reimprimir: PDF de novo, sem nova etiqueta nem nova nota', fim2 && fim2.p
 check('lote de outra empresa/inexistente -> 404', (await api('GET', `/loja-virtual/lotes/${crypto.randomUUID()}`, null, A)).s === 404);
 check('auditoria do lote e das etiquetas', (await prod.query(`SELECT 1 FROM audit_logs WHERE acao = 'lote_etiquetas'`)).rows.length === 2);
 
+console.log('\n# 7d. Rastreio para o Mercado Livre (venda enviada pela loja)');
+const avisos = async (envio) => (await sim('GET', '/_sim/avisos-envio')).j.filter((a) => a.envio === envio);
+const envB = vendaB.shipping.id;
+check('antes de enviar: nada vai para o Mercado Livre', (await avisos(envB)).length === 0 && dB.ml.rastreio_ml && dB.ml.rastreio_ml.recebe === true && !dB.ml.rastreio_ml.informado, dB.ml.rastreio_ml);
+const envia = await api('POST', `/loja-virtual/pedidos/${pB.id}/avancar`, { para: 'saiu_entrega' }, A);
+const codB = envia.j.rastreio && envia.j.rastreio.codigo;
+check('enviar: transportadora e rastreio vêm da etiqueta do Melhor Envio', envia.s === 200 && envia.j.status === 'saiu_entrega' && envia.j.rastreio && envia.j.rastreio.transportadora, envia.j.rastreio);
+const av1 = await ate(async () => { const a = await avisos(envB); return a.length ? a : null; });
+check('Mercado Livre avisado: "a caminho" (me1, notificação V2, service_id 11)', av1 && av1[0].via === 'seller_notifications' && av1[0].status === 'shipped' && av1[0].substatus === null
+  && (codB ? av1[0].tracking_number === codB && /^https:\/\//.test(av1[0].tracking_url) : !av1[0].tracking_number), { av1, codB });
+if (!codB) { // Jadlog: o codigo so sai na postagem -> vai depois
+  const meIdB = (await prod.query(`SELECT me_envio_id FROM orders WHERE id = $1`, [pB.id])).rows[0].me_envio_id;
+  await mesim('POST', `/_sim/envios/${meIdB}/postar`);
+  check('codigo da postagem vai depois para o Mercado Livre', !!(await ate(async () => (await avisos(envB)).find((a) => a.tracking_number))));
+}
+const ml1 = await ate(async () => { const d = await det(pB.id); return d.ml.rastreio_ml.informado ? d : null; });
+check('pedido mostra "Mercado Livre avisado: a caminho"', ml1 && ml1.ml.rastreio_ml.informado === 'a caminho' && !ml1.ml.rastreio_ml.pendente && !ml1.ml.rastreio_ml.erro, ml1 && ml1.ml.rastreio_ml);
+await esperar(5000); // varreduras rodando: nao repete o que ja foi
+check('não repete o aviso (varredura a cada 2 s)', (await avisos(envB)).filter((a) => a.status === 'shipped').length === (codB ? 1 : 2), await avisos(envB));
+const corr = await api('PUT', `/loja-virtual/pedidos/${pB.id}/rastreio`, { transportadora: 'Correios', rastreio_codigo: 'QB123456789BR', rastreio_url: 'https://rastreamento.correios.com.br/app/index.php?objetos=QB123456789BR' }, A);
+check('rastreio corrigido: o código novo vai para o Mercado Livre', corr.s === 200 && !!(await ate(async () => (await avisos(envB)).find((a) => a.tracking_number === 'QB123456789BR' && a.status === 'shipped' && /correios/.test(a.tracking_url)))));
+// entregue pela transportadora, com o Mercado Livre fora do ar na hora
+await req('POST', `${SIM}/_sim/falhar-aviso`, { vezes: 1 });
+const meB = (await prod.query(`SELECT me_envio_id FROM orders WHERE id = $1`, [pB.id])).rows[0].me_envio_id;
+await mesim('POST', `/_sim/envios/${meB}/entregar`);
+const dErro = await ate(async () => { const d = await det(pB.id); return d.status === 'finalizado' && d.ml.rastreio_ml.erro ? d : null; }, 20000);
+check('Mercado Livre fora do ar: o erro fica no pedido e o botão aparece', dErro && /503/.test(dErro.ml.rastreio_ml.erro) && dErro.ml.rastreio_ml.pendente && !dErro.ml.rastreio_ml.desistiu, dErro && dErro.ml.rastreio_ml);
+check('perfil sem a Loja virtual não informa -> 403', (await api('POST', `/loja-virtual/pedidos/${pB.id}/rastreio-ml`, {}, TCXL)).s === 403);
+const man = await api('POST', `/loja-virtual/pedidos/${pB.id}/rastreio-ml`, {}, A);
+check('"Informar rastreio ao Mercado Livre": "entregue" aceito', man.s === 200 && man.j.ml.rastreio_ml.informado === 'entregue' && !man.j.ml.rastreio_ml.erro, man.j.ml && man.j.ml.rastreio_ml);
+const avB = await avisos(envB);
+check('ordem certa: "a caminho" antes de "entregue", um "entregue" só', avB[avB.length - 1].status === 'delivered' && avB.filter((a) => a.status === 'delivered').length === 1 && avB[0].status === 'shipped', avB);
+check('informar de novo depois de entregue: nada muda', ((r) => r.s === 200)(await api('POST', `/loja-virtual/pedidos/${pB.id}/rastreio-ml`, {}, A)) && (await avisos(envB)).length === avB.length);
+// envio personalizado (custom): PUT no envio, com o comprador
+const vendaE = (await req('POST', `${SIM}/_sim/vendas`, { item_id: ITEM2, quantidade: 1, modo: 'custom' })).j;
+await req('POST', `${B}/api/webhooks/mercadolivre`, { topic: 'orders_v2', resource: `/orders/${vendaE.id}`, user_id: 900001 });
+const pE = await ate(async () => (await lpv()).find((x) => x.ml.pedido === String(vendaE.id)));
+for (const para of ['em_preparo', 'pronto']) await api('POST', `/loja-virtual/pedidos/${pE.id}/avancar`, { para }, A);
+const envE = await api('POST', `/loja-virtual/pedidos/${pE.id}/avancar`, { para: 'saiu_entrega', transportadora: 'Transportadora da loja', rastreio_codigo: 'TL000123', rastreio_url: 'https://rastreio.exemplo.com.br/TL000123' }, A);
+const avE = await ate(async () => { const a = await avisos(vendaE.shipping.id); return a.length ? a : null; });
+check('envio personalizado: "a caminho" com o rastreio e o comprador', envE.s === 200 && avE && avE[0].via === 'put' && avE[0].status === 'shipped' && avE[0].tracking_number === 'TL000123', { s: envE.s, j: envE.j && envE.j.erro, avE });
+const finE = await api('POST', `/loja-virtual/pedidos/${pE.id}/avancar`, { para: 'finalizado' }, A);
+check('envio personalizado: "entregue"', finE.s === 200 && !!(await ate(async () => (await avisos(vendaE.shipping.id)).find((a) => a.status === 'delivered'))), finE.j && finE.j.erro);
+check('Mercado Envios não recebe aviso do GiroStock (o Mercado Livre cuida)', (await avisos(vendaA.shipping.id)).length === 0 && dA.ml.rastreio_ml === null);
+check('auditoria do rastreio informado', (await prod.query(`SELECT COUNT(*) FROM audit_logs WHERE acao = 'ml_rastreio_informado'`)).rows[0].count >= 4
+  && (await prod.query(`SELECT 1 FROM audit_logs WHERE acao = 'ml_rastreio_manual'`)).rows.length >= 1);
+
 console.log('\n# 8. Token, permissões e desconectar');
 await prod.query(`UPDATE ml_contas SET expira_em = now() WHERE tenant_id = $1`, [E]);
 const antes = (await sim('GET', '/_sim/eventos')).j.filter((e) => e.tipo === 'token_renovado').length;

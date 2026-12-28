@@ -1039,6 +1039,17 @@ router.get('/loja-virtual/pedidos/:id/etiqueta-ml', async (req, res) => {
   const pdf = await require('../services/mercadoLivreVendas').etiqueta(req.user.tenantId, o.id);
   res.set('Content-Disposition', `inline; filename="etiqueta-pedido-${o.numero}.pdf"`).type('application/pdf').send(pdf);
 });
+// Venda do Mercado Livre enviada pela loja: informar o rastreio / entregue ao Mercado Livre agora (normalmente vai sozinho)
+router.post('/loja-virtual/pedidos/:id/rastreio-ml', async (req, res) => {
+  if (req.user.modoTeste) throw new HttpError(409, 'no modo teste o Mercado Livre fica desligado');
+  const o = await pedidosSite.carregar(pool, req.user.tenantId, req.params.id);
+  if (o.origem !== 'mercado_livre') throw new HttpError(409, 'pedido não é do Mercado Livre');
+  const r = await require('../services/mercadoLivreVendas').avisarEnvio(req.user.tenantId, o.id, { manual: true });
+  if (r.situacao === 'sem_aviso') throw new HttpError(409, 'esta venda não tem envio no Mercado Livre para receber o rastreio');
+  if (r.situacao === 'erro') throw new HttpError(502, `o Mercado Livre não aceitou: ${r.mensagem}`);
+  await logAudit(pool, { tenantId: req.user.tenantId, usuarioId: req.user.id, acao: 'ml_rastreio_manual', recurso: 'orders', recursoId: o.id, detalhes: { numero: o.numero, situacao: r.situacao } });
+  res.json(await pedidosSite.detalhe(pool, req.user.tenantId, o.id));
+});
 router.get('/loja-virtual/pedidos/:id/etiqueta', async (req, res) => {
   res.json({ url: await pedidosSite.linkEtiqueta(pool, req.user, await lojaDaEmpresa(pool, req.user.tenantId), req.params.id) });
 });

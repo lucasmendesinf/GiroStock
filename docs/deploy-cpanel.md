@@ -1,8 +1,11 @@
 # Publicar o GiroStock no cPanel (Hostmidia) — girostock.calutec.com.br
 
-O servidor do cPanel é antigo (glibc 2.12, tipo CentOS 6): só roda o **Node 14.21.2** do seletor do cPanel.
-O backend já está fixado em bibliotecas compatíveis (`helmet` 6.2.0, `pg` 8.11.3, sem `redis`).
-Se a conta for migrada para um servidor mais novo, basta trocar a versão do Node no seletor.
+> **Atualizado em 12/2026:** a conta já está num servidor novo e os apps rodam no **Node 22** (conferido no Setup Node.js App:
+> v22.24.0). O app fica em `repositories/GiroStock/backend` e é atualizado sozinho pelo `scripts-servidor/atualizar.sh`
+> (ambiente `nodevenv/repositories/GiroStock/backend/22`). O código usa recursos do Node 18+ (`fetch`) e bibliotecas que
+> exigem Node 20+ (`nodemailer` 11): **não volte para o Node 14**. As seções abaixo sobre o Node 14 ficam só como histórico.
+
+(Histórico) O servidor antigo do cPanel (glibc 2.12, tipo CentOS 6) só rodava o **Node 14.21.2** do seletor do cPanel.
 
 ## 0. Mensagem para o suporte da Hostmidia (opcional, recomendada)
 
@@ -36,7 +39,7 @@ Mantenha a estrutura do repositório, porque o backend serve `../../frontend/dis
 
 ## 4. Aplicativo Node.js
 cPanel → **Setup Node.js App** → Criar aplicação:
-- Versão do Node.js: **14.21.2**
+- Versão do Node.js: **22** (hoje); era 14.21.2 no servidor antigo
 - Modo: **Production**
 - Raiz do aplicativo: `girostock/backend`
 - URL do aplicativo: `girostock.calutec.com.br`
@@ -68,7 +71,7 @@ O seed cria o administrador de teste (`admin@girostock.local` / `admin123`): **t
 - Se der erro 500/503, veja o log em `girostock/backend/` (arquivo de log do Passenger) ou no Setup Node.js App.
 
 ## Cuidados
-- Node 14 não recebe mais correções de segurança: mantenha o sistema atrás de senha forte e HTTPS.
+- Use o Node 22 (ou mais novo, com suporte). Mantenha o sistema atrás de senha forte e HTTPS.
 - Faça backup do banco com frequência (cPanel → **Backup** ou `pg_dump`).
 
 ## Senhas na produção (regra)

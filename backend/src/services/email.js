@@ -20,8 +20,7 @@ function obterTransporte() {
       secure: porta === 465,
       auth: process.env.SMTP_USUARIO ? { user: process.env.SMTP_USUARIO, pass: process.env.SMTP_SENHA || '' } : undefined,
     }, {
-      // defesa extra contra os alertas do nodemailer ainda abertos na serie 9 (a 10 exige Node 20):
-      // um destinatario por mensagem e nada de ler arquivo/URL a partir do conteudo
+      // defesa extra: um destinatario por mensagem e nada de ler arquivo/URL a partir do conteudo
       maxRecipients: 1, disableFileAccess: true, disableUrlAccess: true,
     });
   }
@@ -43,7 +42,9 @@ const nomeSeguro = (v) => String(v || '').replace(/[\r\n"<>,;:()\\@]/g, ' ').rep
 async function enviar(m) {
   m = { ...m, para: enderecoSeguro(m.para), assunto: String(m.assunto || '').replace(/[\r\n]+/g, ' ').slice(0, 200), nomeRemetente: m.nomeRemetente ? nomeSeguro(m.nomeRemetente) : '' };
   if (configurado()) {
-    const remetente = process.env.SMTP_REMETENTE || process.env.SMTP_USUARIO;
+    // SMTP_REMETENTE pode estar como "Nome <email>": o endereco vai separado do nome (o nodemailer 11 exige)
+    const bruto = String(process.env.SMTP_REMETENTE || process.env.SMTP_USUARIO || '').trim();
+    const remetente = (bruto.match(/<([^<>\s]+)>\s*$/) || [])[1] || bruto;
     await obterTransporte().sendMail({
       from: m.nomeRemetente ? { name: m.nomeRemetente, address: remetente } : remetente,
       to: m.para, subject: m.assunto, text: m.texto, html: m.html,

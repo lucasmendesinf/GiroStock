@@ -76,13 +76,13 @@
     "express-async-errors": "^3.1.1",
     "helmet": "6.2.0",
     "jsonwebtoken": "^9.0.2",
-    "nodemailer": "~9.1.1",
+    "nodemailer": "^11.4.1",
     "pdf-lib": "1.17.1",
     "pg": "8.11.3",
     "pg-copy-streams": "^7.0.0",
     "qrcode": "^1.5.4"
   },
   "engines": {
-    "node": ">=14.21"
+    "node": ">=20"
   }
 }

@@ -324,6 +324,9 @@ await esperar(5000); // varreduras rodando: nao repete o que ja foi
 check('não repete o aviso (varredura a cada 2 s)', (await avisos(envB)).filter((a) => a.status === 'shipped').length === (codB ? 1 : 2), await avisos(envB));
 const corr = await api('PUT', `/loja-virtual/pedidos/${pB.id}/rastreio`, { transportadora: 'Correios', rastreio_codigo: 'QB123456789BR', rastreio_url: 'https://rastreamento.correios.com.br/app/index.php?objetos=QB123456789BR' }, A);
 check('rastreio corrigido: o código novo vai para o Mercado Livre', corr.s === 200 && !!(await ate(async () => (await avisos(envB)).find((a) => a.tracking_number === 'QB123456789BR' && a.status === 'shipped' && /correios/.test(a.tracking_url)))));
+await esperar(5000); // varredura do Melhor Envio rodando (a cada 2 s)
+const dCorr = await det(pB.id);
+check('rastreio corrigido fica: a varredura do Melhor Envio não volta para o código da etiqueta', dCorr.rastreio.codigo === 'QB123456789BR' && dCorr.rastreio.transportadora === 'Correios' && /correios/.test(dCorr.rastreio.url), dCorr.rastreio);
 // entregue pela transportadora, com o Mercado Livre fora do ar na hora
 await req('POST', `${SIM}/_sim/falhar-aviso`, { vezes: 1 });
 const meB = (await prod.query(`SELECT me_envio_id FROM orders WHERE id = $1`, [pB.id])).rows[0].me_envio_id;
@@ -335,6 +338,7 @@ const man = await api('POST', `/loja-virtual/pedidos/${pB.id}/rastreio-ml`, {}, 
 check('"Informar rastreio ao Mercado Livre": "entregue" aceito', man.s === 200 && man.j.ml.rastreio_ml.informado === 'entregue' && !man.j.ml.rastreio_ml.erro, man.j.ml && man.j.ml.rastreio_ml);
 const avB = await avisos(envB);
 check('ordem certa: "a caminho" antes de "entregue", um "entregue" só', avB[avB.length - 1].status === 'delivered' && avB.filter((a) => a.status === 'delivered').length === 1 && avB[0].status === 'shipped', avB);
+check('"entregue" leva o rastreio corrigido, e o pedido continua com ele', avB[avB.length - 1].tracking_number === 'QB123456789BR' && (await det(pB.id)).rastreio.codigo === 'QB123456789BR', [avB[avB.length - 1], (await det(pB.id)).rastreio]);
 check('informar de novo depois de entregue: nada muda', ((r) => r.s === 200)(await api('POST', `/loja-virtual/pedidos/${pB.id}/rastreio-ml`, {}, A)) && (await avisos(envB)).length === avB.length);
 // envio personalizado (custom): PUT no envio, com o comprador
 const vendaE = (await req('POST', `${SIM}/_sim/vendas`, { item_id: ITEM2, quantidade: 1, modo: 'custom' })).j;

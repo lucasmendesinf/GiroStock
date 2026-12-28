@@ -227,7 +227,7 @@ async function processar(user, loteId, p) {
           const chave = nota && nota.situacao === 'autorizada' ? nota.chave : null;
           const comprada = await frete.comprarEtiqueta(pool, loja, o, { nfe: chave });
           await pool.query(
-            `UPDATE orders SET me_envio_id = $2, me_status = $3, me_etiqueta_em = now(), rastreio_codigo = COALESCE($4, rastreio_codigo), transportadora = COALESCE(transportadora, $5), atualizado_em = now() WHERE id = $1`,
+            `UPDATE orders SET me_envio_id = $2, me_status = $3, me_etiqueta_em = now(), rastreio_codigo = COALESCE($4, rastreio_codigo), rastreio_manual = false, transportadora = COALESCE(transportadora, $5), atualizado_em = now() WHERE id = $1`,
             [o.id, comprada.id, comprada.status || 'released', comprada.codigo || null, o.frete_servico_nome || null]
           );
           await logAudit(pool, { tenantId: user.tenantId, usuarioId: user.id, acao: 'pedido_site_etiqueta', recurso: 'orders', recursoId: o.id, detalhes: { numero: o.numero, me_envio_id: comprada.id, servico: o.frete_servico_nome, lote: loteId } });

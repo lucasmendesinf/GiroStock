@@ -1153,9 +1153,10 @@ async function varrerEnvios() {
       if (!t) continue;
       const codigo = t.codigo || p.rastreio_codigo;
       await db().query(
-        `UPDATE orders SET me_status = $2, rastreio_codigo = $3,
-                rastreio_url = CASE WHEN $3::text IS NOT NULL AND (rastreio_url IS NULL OR rastreio_codigo IS DISTINCT FROM $3) THEN $4 ELSE rastreio_url END,
-                atualizado_em = CASE WHEN me_status IS DISTINCT FROM $2 OR rastreio_codigo IS DISTINCT FROM $3 THEN now() ELSE atualizado_em END
+        // rastreio corrigido a mao (rastreio_manual): so a situacao da etiqueta muda, o codigo do lojista fica
+        `UPDATE orders SET me_status = $2, rastreio_codigo = CASE WHEN rastreio_manual THEN rastreio_codigo ELSE $3 END,
+                rastreio_url = CASE WHEN rastreio_manual THEN rastreio_url WHEN $3::text IS NOT NULL AND (rastreio_url IS NULL OR rastreio_codigo IS DISTINCT FROM $3) THEN $4 ELSE rastreio_url END,
+                atualizado_em = CASE WHEN me_status IS DISTINCT FROM $2 OR (NOT rastreio_manual AND rastreio_codigo IS DISTINCT FROM $3) THEN now() ELSE atualizado_em END
          WHERE id = $1`,
         [p.id, t.status, codigo, meApi.urlRastreio(codigo)]
       );

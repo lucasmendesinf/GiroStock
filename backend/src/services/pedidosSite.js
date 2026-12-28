@@ -258,6 +258,9 @@ async function avancar(pool, user, id, b = {}) {
     if (!para || b.para !== para) throw new HttpError(409, `não é possível ir de "${SITUACOES[situacao(o)]}" para "${b.para}" neste pedido`);
     if (o.pagamento_online && o.pagamento_status !== 'aprovado') throw new HttpError(409, 'aguardando o pagamento do cliente no site');
     let rastreio = null;
+    // codigo digitado ao enviar, diferente do da etiqueta do Melhor Envio: vale o do lojista (a varredura nao troca)
+    const digitado = String(b.rastreio_codigo || '').trim();
+    const manual = para === 'saiu_entrega' && !!o.me_envio_id && !!digitado && digitado !== (o.rastreio_codigo || '');
     if (para === 'saiu_entrega' && o.origem === 'mercado_livre' && usaME(o) && !b.transportadora) b = { ...b, transportadora: 'Mercado Envios', rastreio_codigo: b.rastreio_codigo || o.rastreio_codigo || undefined };
     if (para === 'saiu_entrega') {
       // etiqueta do Melhor Envio: transportadora e codigo ja vem da etiqueta (o lojista pode corrigir)
@@ -279,10 +282,11 @@ async function avancar(pool, user, id, b = {}) {
       `UPDATE orders SET status = $2, sale_id = $3, pago = CASE WHEN $3::uuid IS NOT NULL THEN true ELSE pago END, atualizado_em = now(),
               transportadora = COALESCE($4, transportadora), rastreio_codigo = CASE WHEN $4 IS NOT NULL THEN $5 ELSE rastreio_codigo END,
               rastreio_url = CASE WHEN $4 IS NOT NULL THEN $6 ELSE rastreio_url END,
+              rastreio_manual = CASE WHEN $7 THEN true ELSE rastreio_manual END,
               enviado_em = CASE WHEN $2 = 'saiu_entrega' THEN now() ELSE enviado_em END,
               finalizado_em = CASE WHEN $2 = 'finalizado' THEN now() ELSE finalizado_em END
        WHERE id = $1`,
-      [o.id, para, saleId, rastreio ? rastreio.transportadora : null, rastreio ? rastreio.codigo : null, rastreio ? rastreio.url : null]
+      [o.id, para, saleId, rastreio ? rastreio.transportadora : null, rastreio ? rastreio.codigo : null, rastreio ? rastreio.url : null, manual]
     );
     await client.query(`INSERT INTO order_status_log (order_id, de, para, usuario_id) VALUES ($1, $2, $3, $4)`, [o.id, o.status, para, user.id]);
     await logAudit(client, {
@@ -319,7 +323,7 @@ async function atualizarRastreio(pool, user, id, b = {}) {
   const o = await carregar(pool, user.tenantId, id);
   if (!['saiu_entrega', 'finalizado'].includes(o.status) || o.tipo !== 'entrega') throw new HttpError(409, 'o rastreio é informado ao enviar o pedido');
   const r = dadosRastreio(b);
-  await pool.query(`UPDATE orders SET transportadora = $2, rastreio_codigo = $3, rastreio_url = $4, atualizado_em = now() WHERE id = $1`, [o.id, r.transportadora, r.codigo, r.url]);
+  await pool.query(`UPDATE orders SET transportadora = $2, rastreio_codigo = $3, rastreio_url = $4, rastreio_manual = true, atualizado_em = now() WHERE id = $1`, [o.id, r.transportadora, r.codigo, r.url]);
   await logAudit(pool, { tenantId: user.tenantId, usuarioId: user.id, acao: 'pedido_site_rastreio', recurso: 'orders', recursoId: o.id, detalhes: { numero: o.numero, ...r } });
   if (o.origem === 'mercado_livre' && !user.modoTeste) require('./mercadoLivreVendas').avisarEnvioDepois(user.tenantId, o); // codigo novo vai para o Mercado Livre
   const atual = await detalhe(pool, user.tenantId, id);
@@ -372,7 +376,7 @@ async function comprarEtiqueta(pool, user, loja, id, b = {}) {
   }
   const r = await frete.comprarEtiqueta(pool, loja, o, { nfe: chave });
   await pool.query(
-    `UPDATE orders SET me_envio_id = $2, me_status = $3, me_etiqueta_em = now(), rastreio_codigo = COALESCE($4, rastreio_codigo), atualizado_em = now() WHERE id = $1`,
+    `UPDATE orders SET me_envio_id = $2, me_status = $3, me_etiqueta_em = now(), rastreio_codigo = COALESCE($4, rastreio_codigo), rastreio_manual = false, atualizado_em = now() WHERE id = $1`,
     [o.id, r.id, r.status || 'released', r.codigo || null]
   );
   await logAudit(pool, { tenantId: user.tenantId, usuarioId: user.id, acao: 'pedido_site_etiqueta', recurso: 'orders', recursoId: o.id, detalhes: { numero: o.numero, me_envio_id: r.id, servico: o.frete_servico_nome } });

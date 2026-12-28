@@ -1136,7 +1136,7 @@ async function cancelarPedido(loja, orderId, motivo, opcoes = {}) {
 // depois da postagem) e marca como entregue o pedido enviado que ja virou venda.
 async function varrerEnvios() {
   const { rows } = await db().query(
-    `SELECT o.id, o.tenant_id, o.numero, o.status, o.sale_id, o.me_envio_id, o.me_status, o.rastreio_codigo, o.transportadora, l.id AS loja_id
+    `SELECT o.id, o.tenant_id, o.numero, o.status, o.sale_id, o.me_envio_id, o.me_status, o.rastreio_codigo, o.transportadora, o.origem, o.ml_envio_modo, l.id AS loja_id
      FROM orders o JOIN lv_lojas l ON l.tenant_id = o.tenant_id
      WHERE o.me_envio_id IS NOT NULL AND o.status IN ('em_preparo', 'pronto', 'saiu_entrega') AND COALESCE(o.me_status, '') NOT IN ('delivered', 'canceled', 'expired')
        AND l.me_token_cript IS NOT NULL
@@ -1178,6 +1178,8 @@ async function varrerEnvios() {
           client.release();
         }
       }
+      // venda do Mercado Livre enviada pela loja: rastreio novo / entregue vao para o Mercado Livre
+      if (p.origem === 'mercado_livre') require('./mercadoLivreVendas').avisarEnvioDepois(p.tenant_id, p);
     }
   }
 }

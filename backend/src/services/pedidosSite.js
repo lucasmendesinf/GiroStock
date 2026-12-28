@@ -68,7 +68,7 @@ const SELECT = `
          o.transportadora, o.rastreio_codigo, o.rastreio_url, o.enviado_em, o.criado_em, o.finalizado_em, o.cancelado_em, o.motivo_cancelamento,
          o.desconto_pix, o.maior_idade_declarada_em, o.nfe_falha, o.origem, o.origem_externa_id,
          o.ml_pack_id, o.ml_shipment_id, o.ml_envio_status, o.ml_envio_substatus, o.ml_logistica, o.ml_tarifa, o.ml_frete_vendedor, o.ml_comprador,
-         o.ml_nota_enviada_em, o.ml_nota_erro, o.ml_envio_modo,
+         o.ml_nota_enviada_em, o.ml_nota_erro, o.ml_envio_modo, o.ml_aviso_status, o.ml_aviso_codigo, o.ml_aviso_em, o.ml_aviso_erro, o.ml_aviso_tentativas,
          o.frete_servico_id, o.frete_servico_nome, o.frete_prazo_dias, o.frete_custo, o.frete_destino, o.frete_volumes, o.me_envio_id, o.me_status, o.me_etiqueta_em,
          a.email AS cliente_email, s.numero AS venda_numero,
          COALESCE((SELECT SUM(oi.subtotal) FROM order_items oi WHERE oi.order_id = o.id), 0) AS subtotal,
@@ -115,6 +115,13 @@ function resumo(o) {
       tarifa: n2(o.ml_tarifa), frete_vendedor: n2(o.ml_frete_vendedor),
       recebe: n2(Number(o.subtotal) - Number(o.desconto) - Number(o.ml_tarifa || 0) - Number(o.ml_frete_vendedor || 0)),
       nota_enviada_em: o.ml_nota_enviada_em, nota_erro: o.ml_nota_erro, mercado_envios: usaME(o),
+      // envio pela loja: o que o Mercado Livre ja sabe (me1 e envio personalizado); sem envio no Mercado Livre: nao recebe
+      rastreio_ml: usaME(o) ? null : ['me1', 'custom'].includes(o.ml_envio_modo) ? {
+        recebe: true, informado: o.ml_aviso_status ? (o.ml_aviso_status === 'delivered' ? 'entregue' : 'a caminho') : null,
+        codigo: o.ml_aviso_codigo, em: o.ml_aviso_em, erro: o.ml_aviso_erro, desistiu: !!o.ml_aviso_erro && Number(o.ml_aviso_tentativas) >= 8,
+        pendente: ['saiu_entrega', 'finalizado'].includes(o.status) && (o.ml_aviso_status !== (o.status === 'finalizado' ? 'delivered' : 'shipped') && o.ml_aviso_status !== 'delivered'
+          || (!!o.rastreio_codigo && o.rastreio_codigo !== o.ml_aviso_codigo && o.ml_aviso_status !== 'delivered')),
+      } : { recebe: false },
     } : null,
   };
 }
@@ -293,6 +300,8 @@ async function avancar(pool, user, id, b = {}) {
   await require('./faturamento').aoEvento(user, o, proxima(o), (err) => registrarFalhaNFe(pool, user, o, err));
   // Mercado Livre: XML da nota autorizada vai para o Mercado Livre (libera a etiqueta)
   if (o.origem === 'mercado_livre') await require('./mercadoLivreVendas').enviarNota(user.tenantId, o.id).catch(() => {});
+  // Mercado Livre, envio pela loja: "a caminho" (com o rastreio) e "entregue" vao para o Mercado Livre
+  if (o.origem === 'mercado_livre' && !user.modoTeste) require('./mercadoLivreVendas').avisarEnvioDepois(user.tenantId, o);
   const atual = await detalhe(pool, user.tenantId, id);
   if (!user.modoTeste) avisarCliente(pool, user.tenantId, atual).catch((err) => console.error('loja virtual: e-mail do pedido', err.message));
   return atual;
@@ -312,6 +321,7 @@ async function atualizarRastreio(pool, user, id, b = {}) {
   const r = dadosRastreio(b);
   await pool.query(`UPDATE orders SET transportadora = $2, rastreio_codigo = $3, rastreio_url = $4, atualizado_em = now() WHERE id = $1`, [o.id, r.transportadora, r.codigo, r.url]);
   await logAudit(pool, { tenantId: user.tenantId, usuarioId: user.id, acao: 'pedido_site_rastreio', recurso: 'orders', recursoId: o.id, detalhes: { numero: o.numero, ...r } });
+  if (o.origem === 'mercado_livre' && !user.modoTeste) require('./mercadoLivreVendas').avisarEnvioDepois(user.tenantId, o); // codigo novo vai para o Mercado Livre
   const atual = await detalhe(pool, user.tenantId, id);
   if (!user.modoTeste && b.avisar_cliente) avisarCliente(pool, user.tenantId, atual, true).catch((err) => console.error('loja virtual: e-mail do pedido', err.message));
   return atual;

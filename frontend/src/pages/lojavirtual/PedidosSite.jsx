@@ -161,9 +161,15 @@ function NotaDoPedido({ p, salvando, onEmitir }) {
 }
 
 // Venda do Mercado Livre: numero, comprador, Mercado Envios, tarifa, quanto a loja recebe, XML da nota e a etiqueta.
-function VendaMl({ p }) {
+function VendaMl({ p, onAtualizado }) {
   const toast = useToast();
+  const [informando, setInformando] = useState(false);
   const m = p.ml;
+  const r = m.rastreio_ml;
+  async function informar() {
+    setInformando(true);
+    try { onAtualizado(await api.post(`/loja-virtual/pedidos/${p.id}/rastreio-ml`, {})); toast.sucesso('Mercado Livre atualizado'); } catch (err) { toast.erro(err); } finally { setInformando(false); }
+  }
   async function etiqueta() {
     const janela = window.open('', '_blank');
     try {
@@ -179,12 +185,20 @@ function VendaMl({ p }) {
       <div style={{ flex: 1, minWidth: 220 }}>
         <div className="field-label">Venda no Mercado Livre</div>
         <b>nº {m.pedido}</b>{m.comprador ? ` · comprador ${m.comprador}` : ''}
-        <div className="celula-sub">Mercado Envios{m.envio_status_nome ? `: ${m.envio_status_nome}` : ''}{m.logistica === 'fulfillment' ? ' (Full: o Mercado Livre envia)' : ''}</div>
+        {m.mercado_envios
+          ? <div className="celula-sub">Mercado Envios{m.envio_status_nome ? `: ${m.envio_status_nome}` : ''}{m.logistica === 'fulfillment' ? ' (Full: o Mercado Livre envia)' : ''}</div>
+          : <div className="celula-sub">Envio pela loja (etiqueta do Melhor Envio)</div>}
+        {r && r.recebe && (r.informado
+          ? <div className="celula-sub texto-ok">Mercado Livre avisado: {r.informado}{r.codigo ? ` · rastreio ${r.codigo}` : ''}{r.em ? ` (${dataHora(r.em)})` : ''}</div>
+          : !r.erro && <div className="celula-sub">Ao marcar como enviado, o rastreio vai sozinho para o Mercado Livre (e depois o "entregue").</div>)}
+        {r && r.recebe && r.erro && <div className="celula-sub texto-erro">O Mercado Livre não recebeu o rastreio: {r.erro}{r.desistiu ? ' · tentativas automáticas encerradas' : ' · o GiroStock tenta de novo sozinho'}</div>}
+        {r && !r.recebe && <div className="celula-sub">Esta venda não tem envio no Mercado Livre: o comprador não vê o rastreio lá. Combine pelas mensagens da venda.</div>}
         <div className="celula-sub">Tarifa do Mercado Livre: {brl(m.tarifa)}{m.frete_vendedor > 0 ? ` · frete pago pela loja: ${brl(m.frete_vendedor)}` : ''} · <b>você recebe {brl(m.recebe)}</b></div>
         {m.nota_enviada_em ? <div className="celula-sub texto-ok">XML da NF-e enviado ao Mercado Livre</div> : m.nota_erro ? <div className="celula-sub texto-erro">XML não enviado: {m.nota_erro}</div> : null}
         {p.status !== 'cancelado' && p.status !== 'finalizado' && <div className="celula-sub">Cancelamento é feito no Mercado Livre; o GiroStock acompanha sozinho.</div>}
       </div>
       {m.mercado_envios && m.logistica !== 'fulfillment' && !['cancelado'].includes(p.situacao) && <button type="button" onClick={etiqueta}>Etiqueta do Mercado Envios</button>}
+      {r && r.recebe && (r.pendente || r.erro) && ['saiu_entrega', 'finalizado'].includes(p.status) && <button type="button" onClick={informar} disabled={informando}>{informando ? 'Informando…' : 'Informar rastreio ao Mercado Livre'}</button>}
     </div>
   );
 }
@@ -271,7 +285,7 @@ function DetalhePedido({ id, config, onClose, onMudou }) {
         )}
         {precisaForma && <p className="form-hint" style={{ margin: 0 }}>O pagamento é recebido na {p.tipo === 'entrega' ? 'entrega' : 'retirada'}: a venda entra no caixa aberto da loja.</p>}
 
-        {p.ml && <VendaMl p={p} />}
+        {p.ml && <VendaMl p={p} onAtualizado={setP} />}
         {p.nfe && <NotaDoPedido p={p} salvando={salvando} onEmitir={() => executar(() => api.post(`/loja-virtual/pedidos/${p.id}/nfe`), 'NF-e enviada à SEFAZ')} />}
 
         {p.frete && (

@@ -17,16 +17,17 @@ const MATRIX = {
 
 // Permissoes que podem ser ajustadas por usuario. 'Master' nao entra aqui:
 // o perfil Master so existe por script e nao pode ser concedido por ajuste individual.
+// 'ModoTeste' tambem nao: so o Master concede (painel Master > Usuarios).
 const PERMISSOES = {
   Vendas: 'PDV: abrir o caixa e vender',
   SangriaSuprimento: 'PDV: fazer sangria e suprimento',
   Desconto: 'PDV: dar desconto na venda',
+  FecharCaixa: 'PDV: fechar o caixa (sem isso, precisa da senha de um administrador)',
   Pedidos: 'Pedidos da lanchonete: gerar no PDV, acompanhar e finalizar',
   Clientes: 'Clientes: base de clientes, segmentos e mensagens',
   Garcom: 'Garçom: usar o app de comandas no celular',
   ReceberNoApp: 'Garçom: receber pagamentos no app (Pix, cartão e dinheiro)',
   Comissoes: 'Comissões: ver e gerir regras, extratos e acertos',
-  ModoTeste: 'Modo teste: trabalhar em um banco de teste separado da produção',
   Estoque: 'Produtos, fornecedores, insumos, entradas e transferências (criar e movimentar estoque)',
   EditarProdutos: 'Editar produtos e categorias: nome, descrição, preços, código de barras, fornecedores, ficha técnica, complementos, ativar/desativar',
   EditarFornecedores: 'Editar fornecedores e desativar',
@@ -43,14 +44,15 @@ const PERMISSOES = {
 function areasEfetivas(perfil, overrides) {
   const base = { ...(MATRIX[perfil] || {}) };
   for (const [chave, valor] of Object.entries(overrides || {})) {
-    // FecharCaixa: fechar o caixa e so do Administrador (ajuste antigo gravado no usuario nao vale mais)
-    if (chave !== 'Master' && chave !== 'FecharCaixa' && chave in base && typeof valor === 'boolean') base[chave] = valor;
+    if (chave !== 'Master' && chave in base && typeof valor === 'boolean') base[chave] = valor;
   }
+  if (perfil === 'Administrador') base.FecharCaixa = true; // o Administrador sempre fecha o caixa
   return base;
 }
 
 // Valida os ajustes recebidos e guarda so o que difere do padrao do perfil.
-function normalizarOverrides(perfil, entrada) {
+// master: o painel Master tambem pode gravar 'ModoTeste'.
+function normalizarOverrides(perfil, entrada, { master = false } = {}) {
   if (entrada === undefined) return undefined;
   if (entrada === null) return null;
   if (typeof entrada !== 'object' || Array.isArray(entrada)) return false;
@@ -58,7 +60,8 @@ function normalizarOverrides(perfil, entrada) {
   const resultado = {};
   for (const [chave, valor] of Object.entries(entrada)) {
     // Chaves do padrao do perfil que nao sao ajustaveis (ex.: Financeiro) sao ignoradas.
-    if (!(chave in PERMISSOES)) { if (chave in padrao && typeof valor === 'boolean') continue; return false; }
+    if (chave === 'FecharCaixa' && perfil === 'Administrador') continue;
+    if (!(chave in PERMISSOES) && !(master && chave === 'ModoTeste')) { if (chave in padrao && typeof valor === 'boolean') continue; return false; }
     if (typeof valor !== 'boolean') return false;
     if (padrao[chave] !== valor) resultado[chave] = valor;
   }

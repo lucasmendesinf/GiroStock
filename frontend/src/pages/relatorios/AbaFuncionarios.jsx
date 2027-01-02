@@ -172,7 +172,7 @@ export default function AbaFuncionarios({ query }) {
           onFechar={(t) => { setDetalhe(null); setFechando(t); }} />
       )}
       {fechando && (
-        <FecharCaixaModal sessaoId={fechando.sessao_id} ehAdmin={user.perfil === 'Administrador'} mostrarEsperado
+        <FecharCaixaModal sessaoId={fechando.sessao_id} podeFechar={user.perfil === 'Administrador'} mostrarEsperado
           subtitulo={`${fechando.location_nome} · ${fechando.terminal_nome} · aberto por ${fechando.operador_nome} em ${dataHora(fechando.inicio)}`}
           onClose={() => setFechando(null)}
           onFechado={() => { toast.sucesso('Caixa fechado.'); setDetalhe([chaveTurno(fechando)]); setFechando(null); carregar(); }} />

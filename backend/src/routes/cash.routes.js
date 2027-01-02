@@ -263,13 +263,13 @@ router.get('/cash-sessions/:id/autorizadores', requireArea('Vendas'), async (req
   res.json(await autorizacao.administradores(pool, req.user.tenantId));
 });
 
-// Fechar o caixa e so do Administrador: logado, ou digitando a senha no PDV do funcionario.
+// Fechar o caixa: quem tem a permissao; os outros precisam da senha de um administrador no proprio PDV.
 router.post('/cash-sessions/:id/close', requireArea('Vendas'), async (req, res) => {
   const { valor_informado } = req.body || {};
   const informado = Number(valor_informado);
   if (!(informado >= 0)) return res.status(400).json({ erro: 'valor_informado (>=0) é obrigatório' });
 
-  const autorizador = req.user.perfil === 'Administrador' ? null : await autorizacao.verificarAdministrador(pool, {
+  const autorizador = req.user.areas.FecharCaixa ? null : await autorizacao.verificarAdministrador(pool, {
     tenantId: req.user.tenantId, solicitanteId: req.user.id, autorizacao: (req.body || {}).autorizacao,
   });
 

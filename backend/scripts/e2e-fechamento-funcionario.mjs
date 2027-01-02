@@ -48,13 +48,16 @@ check('vendas de dois funcionarios no mesmo caixa', [v1, v2, v3].every((v) => v.
 console.log('\n# 1. Fechar o caixa: so o Administrador');
 const fechar = (tok, corpo) => api('POST', `/cash-sessions/${S1}/close`, corpo, tok);
 check('quem abriu (operador) nao fecha sozinho -> 403', (await fechar(ana.tok, { valor_informado: 130 })).s === 403);
-check('gerente nao fecha -> 403', (await fechar(ger.tok, { valor_informado: 130 })).s === 403);
+check('gerente sem a permissao nao fecha -> 403', (await fechar(ger.tok, { valor_informado: 130 })).s === 403);
 const lista = (await api('GET', `/cash-sessions/${S1}/autorizadores`, null, ana.tok)).j;
 check('lista de autorizadores so tem administradores', lista.some((u) => u.id === ADM_ID) && !lista.some((u) => u.id === ger.id || u.id === ana.id), lista);
 check('senha errada do admin -> 403', (await fechar(ana.tok, { valor_informado: 130, autorizacao: { usuario_id: ADM_ID, senha: 'errada' } })).s === 403);
 check('senha do gerente nao autoriza -> 403', (await fechar(ana.tok, { valor_informado: 130, autorizacao: { usuario_id: ger.id, senha: ger.senha } })).s === 403);
-const perm = await api('PUT', `/users/${ger.id}`, { nome: 'Gil', email: `gil.${suf}@girostock.local`, perfil: 'Gerente', location_id: L1, permissoes: { FecharCaixa: true } }, ADM);
-check('ajuste antigo FecharCaixa no usuario e ignorado', (await fechar(ger.tok, { valor_informado: 130 })).s === 403, perm);
+const perm = await api('PATCH', `/users/${ger.id}`, { nome: 'Gil', email: `gil.${suf}@girostock.local`, perfil: 'Gerente', location_id: L1, permissoes: { FecharCaixa: true } }, ADM);
+check('admin concede FecharCaixa ao gerente', perm.s === 200 && perm.j.permissoes?.FecharCaixa === true, perm);
+check('gerente passa a ter a area FecharCaixa', (await api('GET', '/auth/me', null, ger.tok)).j.areas.FecharCaixa === true);
+await api('PATCH', `/users/${ger.id}`, { permissoes: { FecharCaixa: false } }, ADM);
+check('permissao retirada: gerente volta a nao fechar -> 403', (await fechar(ger.tok, { valor_informado: 130 })).s === 403);
 check('caixa continua aberto depois das recusas', (await api('GET', `/cash-sessions/current?terminal_id=${T1}`, null, ana.tok)).j?.id === S1);
 
 console.log('\n# 2. Relatorio por funcionario');
@@ -95,5 +98,11 @@ check('admin ainda nao leu', (await api('GET', '/novidades/vista', null, ADM)).j
 check('marca como lida', (await api('POST', '/novidades/vista', { id: 'fechamento-caixa-2026-12' }, ADM)).s === 204 && (await api('GET', '/novidades/vista', null, ADM)).j.vista === 'fechamento-caixa-2026-12');
 
 await db.end();
+console.log('\n# Gerente com a permissao fecha sem senha');
+await api('PATCH', `/users/${ger.id}`, { permissoes: { FecharCaixa: true } }, ADM);
+const T9 = await term('Caixa do gerente');
+const S9 = (await api('POST', '/cash-sessions', { terminal_id: T9, valor_inicial: 50 }, ger.tok)).j.id;
+const f9 = await api('POST', `/cash-sessions/${S9}/close`, { valor_informado: 50 }, ger.tok);
+check('gerente com a permissao fecha o proprio caixa -> 200', f9.s === 200 && cent(f9.j.diferenca) === 0, f9);
 console.log(`\n${pass} ok, ${fail} falha(s)`);
 process.exit(fail ? 1 : 0);

@@ -89,6 +89,8 @@ router.patch('/users/:id', requireArea('Configuracoes'), async (req, res) => {
   } else if (perfil !== atual.perfil) {
     permissoes = null;
   }
+  // "Modo teste" e so do Master: a tela da empresa nao altera nem apaga o que ele liberou.
+  if (atual.permissoes && atual.permissoes.ModoTeste !== undefined) permissoes = { ...(permissoes || {}), ModoTeste: atual.permissoes.ModoTeste };
   // % de comissao deste garcom (vazio = usa a regra da empresa). So quem gere comissoes ou configuracoes altera (a rota ja exige Configuracoes).
   let comissaoPct = null; let mudaComissao = false;
   if (body.comissao_pct !== undefined) {

@@ -78,7 +78,7 @@ async function verificar(db, { tenantId, solicitanteId, locationId, autorizacao,
   return { id: u.id, nome: u.nome, master: false };
 }
 
-// ---- fechamento de caixa: so um Administrador da empresa (o proprio usuario logado ou um que digita a senha no PDV)
+// ---- fechamento de caixa por quem nao tem a permissao: um Administrador da empresa digita a senha no PDV
 async function administradores(db, tenantId) {
   const { rows } = await db.query(
     `SELECT id, nome FROM users WHERE tenant_id = $1 AND ativo AND perfil = 'Administrador' ORDER BY nome`, [tenantId]
@@ -92,7 +92,7 @@ async function verificarAdministrador(db, { tenantId, solicitanteId, autorizacao
   const a = autorizacao || {};
   const senha = String(a.senha || '');
   if (!isUuid(a.usuario_id) || !senha) {
-    throw new HttpError(403, 'somente um administrador da empresa fecha o caixa: informe o administrador e a senha dele', { precisa_autorizacao: true });
+    throw new HttpError(403, 'você não tem permissão para fechar o caixa: informe um administrador e a senha dele', { precisa_autorizacao: true });
   }
   const u = (await db.query(`SELECT id, nome, perfil, senha_hash, ativo, tenant_id FROM users WHERE id = $1`, [a.usuario_id])).rows[0];
   const pode = u && u.ativo && u.tenant_id === tenantId && u.perfil === 'Administrador';

@@ -127,9 +127,11 @@ function CamposPerfilLoja({ form, setForm, locations, matriz }) {
         <div className="permissoes-lista">
           {Object.entries(matriz.permissoes).map(([chave, descricao]) => {
             const diferente = !!form.permissoes[chave] !== !!padrao[chave];
+            const fixo = chave === 'FecharCaixa' && form.perfil === 'Administrador'; // o Administrador sempre fecha
+            const semDireito = !ehAdmin && !(eu && eu.areas && eu.areas[chave]);
             return (
               <label key={chave} className={`permissao-item ${diferente ? 'ajustada' : ''}`}>
-                <input type="checkbox" checked={!!form.permissoes[chave]} disabled={!ehAdmin && !(eu && eu.areas && eu.areas[chave])} title={!ehAdmin && !(eu && eu.areas && eu.areas[chave]) ? 'Você não tem esta permissão, então não pode concedê-la' : undefined}
+                <input type="checkbox" checked={fixo || !!form.permissoes[chave]} disabled={fixo || semDireito} title={semDireito ? 'Você não tem esta permissão, então não pode concedê-la' : undefined}
                   onChange={(e) => setForm({ ...form, permissoes: { ...form.permissoes, [chave]: e.target.checked } })} />
                 <span>{descricao}{diferente && <em> (ajustado)</em>}</span>
               </label>

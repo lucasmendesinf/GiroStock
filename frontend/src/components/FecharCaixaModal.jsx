@@ -4,9 +4,9 @@ import { useToast } from '../context/UiContext.jsx';
 import { Field, Modal } from './ui.jsx';
 import { brl, parseNumero } from '../utils/format';
 
-// Fechar o caixa (so o Administrador). No PDV de um funcionario, o administrador se identifica e digita a senha.
+// Fechar o caixa. Sem a permissao (PDV do funcionario), um administrador se identifica e digita a senha.
 // mostrarEsperado: no relatorio o administrador ve a conta da gaveta enquanto digita; no PDV a contagem e as cegas.
-export default function FecharCaixaModal({ sessaoId, ehAdmin, operador, subtitulo, mostrarEsperado, impedimento, onClose, onFechado }) {
+export default function FecharCaixaModal({ sessaoId, podeFechar, operador, subtitulo, mostrarEsperado, impedimento, onClose, onFechado }) {
   const toast = useToast();
   const [valor, setValor] = useState('');
   const [administradores, setAdministradores] = useState(null);
@@ -17,11 +17,11 @@ export default function FecharCaixaModal({ sessaoId, ehAdmin, operador, subtitul
   const [enviando, setEnviando] = useState(false);
 
   useEffect(() => {
-    if (ehAdmin) return;
+    if (podeFechar) return;
     api.get(`/cash-sessions/${sessaoId}/autorizadores`)
       .then((l) => { setAdministradores(l); if (l.length) setQuem(l[0].id); })
       .catch((err) => { setAdministradores([]); toast.erro(err); });
-  }, [ehAdmin, sessaoId, toast]);
+  }, [podeFechar, sessaoId, toast]);
 
   useEffect(() => {
     if (mostrarEsperado) api.get(`/cash-sessions/${sessaoId}/resumo`).then(setResumo).catch((err) => toast.erro(err));
@@ -37,10 +37,10 @@ export default function FecharCaixaModal({ sessaoId, ehAdmin, operador, subtitul
     const motivo = impedimento && impedimento();
     if (motivo) { setErro(motivo); return; }
     if (!(contado >= 0)) { setErro('Informe o valor contado em dinheiro.'); return; }
-    if (!ehAdmin && !senha) { setErro('O administrador precisa digitar a senha.'); return; }
+    if (!podeFechar && !senha) { setErro('O administrador precisa digitar a senha.'); return; }
     setEnviando(true); setErro('');
     const corpo = { valor_informado: contado };
-    if (!ehAdmin) corpo.autorizacao = { usuario_id: quem, senha };
+    if (!podeFechar) corpo.autorizacao = { usuario_id: quem, senha };
     try {
       onFechado(await api.post(`/cash-sessions/${sessaoId}/close`, corpo));
     } catch (err) {
@@ -51,10 +51,10 @@ export default function FecharCaixaModal({ sessaoId, ehAdmin, operador, subtitul
   return (
     <Modal titulo="Fechar caixa" subtitulo={subtitulo || 'Conte o dinheiro da gaveta e informe o total.'} onClose={onClose}>
       <form className="form-stack" onSubmit={enviar} autoComplete="off">
-        {!ehAdmin && (
+        {!podeFechar && (
           <div className="autoriza-bloco">
             <div className="autoriza-titulo">🔒 Autorização para fechar o caixa</div>
-            <p className="form-hint" style={{ margin: 0 }}>Somente um administrador da empresa fecha o caixa. A senha vale só para este fechamento; {operador} continua logado.</p>
+            <p className="form-hint" style={{ margin: 0 }}>Seu usuário não tem permissão para fechar o caixa: um administrador precisa autorizar. A senha vale só para este fechamento; {operador} continua logado.</p>
             <Field label="Administrador">
               <select value={quem} onChange={(e) => { setQuem(e.target.value); setErro(''); }} disabled={administradores === null}>
                 {administradores === null && <option value="">Carregando…</option>}
@@ -76,14 +76,14 @@ export default function FecharCaixaModal({ sessaoId, ehAdmin, operador, subtitul
           </ul>
         )}
         <Field label="Valor contado em dinheiro">
-          <input inputMode="decimal" autoFocus={ehAdmin} placeholder="0,00" value={valor} onChange={(e) => { setValor(e.target.value); setErro(''); }} />
+          <input inputMode="decimal" autoFocus={podeFechar} placeholder="0,00" value={valor} onChange={(e) => { setValor(e.target.value); setErro(''); }} />
         </Field>
         {dif !== null && <p style={{ margin: 0, fontWeight: 700, color: dif === 0 ? 'var(--ok)' : 'var(--err)' }}>Diferença: {dif > 0 ? '+' : ''}{brl(dif)} ({dif === 0 ? 'confere' : dif > 0 ? 'sobra' : 'falta'})</p>}
         {mostrarEsperado && <p className="form-hint">Confira antes no PDV se não há venda feita sem internet aguardando envio. Depois de fechado o caixa não reabre.</p>}
         {erro && <p className="error" role="alert">{erro}</p>}
         <div className="modal-actions">
           <button type="button" onClick={onClose}>Voltar</button>
-          <button type="submit" disabled={enviando}>{enviando ? 'Fechando…' : ehAdmin ? 'Fechar caixa' : 'Autorizar e fechar'}</button>
+          <button type="submit" disabled={enviando}>{enviando ? 'Fechando…' : podeFechar ? 'Fechar caixa' : 'Autorizar e fechar'}</button>
         </div>
       </form>
     </Modal>

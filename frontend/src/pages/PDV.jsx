@@ -50,8 +50,8 @@ export default function PDV() {
   const location = useLocation();
   const podeSangria = podeAcessar(user, 'SangriaSuprimento');
   const podeDesconto = podeAcessar(user, 'Desconto');
-  // Fechar o caixa e so do Administrador: os outros abrem a janela e um administrador digita a senha.
-  const ehAdmin = !!user && user.perfil === 'Administrador';
+  // Sem a permissao de fechar o caixa, a janela abre e um administrador digita a senha.
+  const podeFechar = podeAcessar(user, 'FecharCaixa');
   // ---------- sem internet (copia da loja e fila de vendas no computador: utils/pdvOffline.js) ----------
   const empresaId = user && user.empresaId;
   const [semInternet, setSemInternet] = useState(typeof navigator !== 'undefined' && navigator.onLine === false);
@@ -139,7 +139,7 @@ export default function PDV() {
     }
   }, [terminalId, loadSession]);
 
-  // O administrador pode fechar o caixa de outro computador (relatorio): confere a cada minuto e ao voltar para a janela.
+  // O caixa pode ser fechado em outro computador (relatorio): confere a cada minuto e ao voltar para a janela.
   const sessaoId = session && session.id;
   useEffect(() => {
     if (!sessaoId || !terminalId || semInternet) return undefined;
@@ -148,7 +148,7 @@ export default function PDV() {
       if (empresaId) off.guardarCaixa(empresaId, terminalId, s);
       setSession(s);
       setFecharAberto(false);
-      if (!s) toast.erro('Este caixa foi fechado por um administrador.');
+      if (!s) toast.erro('Este caixa foi fechado em outro computador.');
     }).catch(() => {});
     const t = setInterval(conferir, 60000);
     window.addEventListener('focus', conferir);
@@ -1032,7 +1032,7 @@ export default function PDV() {
           {podeSangria && <button onClick={() => setMovModalAberto(true)}>Sangria/Suprimento <kbd>F4</kbd></button>}
           <button onClick={() => setVendasCaixaAberto(true)}>Vendas deste caixa <kbd>F7</kbd></button>
           {ultimaVendaId && <button onClick={() => imprimirCupom(ultimaVendaId)}>Reimprimir cupom <kbd>F9</kbd></button>}
-          <button onClick={() => setFecharAberto(true)}>{ehAdmin ? '' : '🔒 '}Fechar caixa <kbd>F8</kbd></button>
+          <button onClick={() => setFecharAberto(true)}>{podeFechar ? '' : '🔒 '}Fechar caixa <kbd>F8</kbd></button>
         </div>
       </div>
 
@@ -1536,7 +1536,7 @@ export default function PDV() {
       )}
 
       {fecharAberto && (
-        <FecharCaixaModal sessaoId={session.id} ehAdmin={ehAdmin} operador={user.nome} impedimento={impedimentoFechar}
+        <FecharCaixaModal sessaoId={session.id} podeFechar={podeFechar} operador={user.nome} impedimento={impedimentoFechar}
           onClose={() => setFecharAberto(false)}
           onFechado={(resultado) => { setFecharAberto(false); setFechamentoResultado(resultado); }} />
       )}

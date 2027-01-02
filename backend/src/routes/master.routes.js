@@ -570,7 +570,7 @@ router.patch('/master/usuarios/:id/permissoes', async (req, res) => {
   const u = await alvoOuErro(req.params.id);
   const b = req.body || {};
   if (typeof b.ModoTeste !== 'boolean') throw new HttpError(400, 'informe ModoTeste: true ou false');
-  const permissoes = normalizarOverrides(u.perfil, { ...(u.permissoes || {}), ModoTeste: b.ModoTeste });
+  const permissoes = normalizarOverrides(u.perfil, { ...(u.permissoes || {}), ModoTeste: b.ModoTeste }, { master: true });
   if (permissoes === false) throw new HttpError(400, 'permissões inválidas');
   await db.query(`UPDATE users SET permissoes = $1 WHERE id = $2`, [permissoes ? JSON.stringify(permissoes) : null, u.id]);
   await logAudit(db, { tenantId: u.tenant_id, usuarioId: req.user.id, acao: 'master_alterar_permissao', recurso: 'users', recursoId: u.id, detalhes: { ModoTeste: b.ModoTeste } });

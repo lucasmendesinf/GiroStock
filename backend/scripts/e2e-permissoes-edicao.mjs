@@ -157,8 +157,9 @@ const ADM2 = await usuario(E, 'AdminDois', 'Administrador');
 check('administrador cria outro Administrador', ADM2.status === 201);
 check('gerente não edita, desativa, redefine senha nem reseta 2FA de Administrador (403)', (await api('PATCH', `/users/${ADM2.id}`, { nome: 'Invasor' }, GC.token)).s === 403 && (await api('PATCH', `/users/${ADM2.id}/status`, { ativo: false }, GC.token)).s === 403 && (await api('PATCH', `/users/${ADM2.id}/password`, { senha: rnd() }, GC.token)).s === 403 && (await api('POST', `/users/${ADM2.id}/2fa/resetar`, null, GC.token)).s === 403);
 check('ninguém amplia o próprio acesso (gerente tenta se dar EditarProdutos: 403)', (await api('PATCH', `/users/${GC.id}`, { permissoes: { EditarFornecedores: true, EditarProdutos: true, Configuracoes: true } }, GC.token)).s === 403);
-check('administrador concede qualquer coisa a outra pessoa', (await api('PATCH', `/users/${alvo.id}`, { permissoes: { EditarProdutos: true, EditarInsumos: true, ModoTeste: true } }, E.token)).s === 200);
-check('administrador não amplia o PRÓPRIO acesso (ex.: ModoTeste): 403', (await api('PATCH', `/users/${E.adminId}`, { permissoes: { ModoTeste: true } }, E.token)).s === 403);
+check('administrador concede qualquer coisa a outra pessoa', (await api('PATCH', `/users/${alvo.id}`, { permissoes: { EditarProdutos: true, EditarInsumos: true } }, E.token)).s === 200);
+const proprioTeste = await api('PATCH', `/users/${E.adminId}`, { permissoes: { ModoTeste: true } }, E.token);
+check('administrador não se dá ModoTeste (só o Master concede)', proprioTeste.s === 200 && !proprioTeste.j.permissoes?.ModoTeste, proprioTeste);
 check('mudanças de perfil/permissão ficam auditadas', (await prod.query(`SELECT count(*)::int AS n FROM audit_logs WHERE tenant_id = $1 AND acao = 'alterar_permissao'`, [E.id])).rows[0].n >= 3);
 
 console.log('\n# 5. Nunca sem Administrador ativo');

@@ -75,7 +75,7 @@ const NOVIDADES = [
     pode: adminRelatorios,
     itens: [
       ['👤', 'Fechamento por funcionário', 'Veja quanto cada um vendeu por turno, em cada forma de pagamento, com entrada e saída. Fica em Relatórios, e dá para imprimir o cupom com as assinaturas.'],
-      ['🔒', 'Só o administrador fecha o caixa', 'O funcionário abre e vende. Para fechar, você digita sua senha no PDV dele ou fecha pelo relatório.'],
+      ['🔒', 'Você controla quem fecha o caixa', 'Marque "fechar o caixa" no usuário que pode fechar. Os outros precisam da sua senha no PDV, ou você fecha pelo relatório.'],
       ['💰', 'Sobra e falta na hora', 'Informe o valor contado e o sistema mostra a diferença do dinheiro.'],
     ],
     destino: ['/relatorios', { aba: 'funcionarios' }],

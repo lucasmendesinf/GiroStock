@@ -97,8 +97,12 @@ check('Master nao troca para outra empresa via /users (403)', (await api('GET', 
 // ---------- 2. Permissao ModoTeste ----------
 console.log('\n# 2. Permissao ModoTeste');
 check('sem a permissao: POST /auth/modo-teste -> 403', (await api('POST', '/auth/modo-teste', { ativo: true }, GER0)).s === 403);
-const conc = await api('PATCH', `/users/${gerId}`, { permissoes: { ModoTeste: true } }, ADM);
-check('admin concede ModoTeste ao usuario', conc.s === 200 && conc.j.permissoes && conc.j.permissoes.ModoTeste === true, conc);
+const pelaEmpresa = await api('PATCH', `/users/${gerId}`, { permissoes: { ModoTeste: true } }, ADM);
+check('admin da empresa NAO concede ModoTeste (ignorado)', pelaEmpresa.s === 200 && !pelaEmpresa.j.permissoes?.ModoTeste, pelaEmpresa);
+const conc = await api('PATCH', `/master/usuarios/${gerId}/permissoes`, { ModoTeste: true }, MAS);
+check('Master concede ModoTeste ao usuario', conc.s === 200 && conc.j.ModoTeste === true, conc);
+const salvo = await api('PATCH', `/users/${gerId}`, { permissoes: {} }, ADM);
+check('admin salvar o usuario nao apaga o ModoTeste dado pelo Master', salvo.s === 200 && salvo.j.permissoes?.ModoTeste === true, salvo);
 
 // ---------- 8a. regressao em producao (antes) ----------
 console.log('\n# 8a. Producao funciona (login, PDV, venda direta)');
@@ -178,13 +182,13 @@ check('producao recebe novo fornecedor e o teste NAO muda ate copiar', (supP.s =
 
 // ---------- 4. Permissao retirada ----------
 console.log('\n# 4. Permissao retirada com o token de teste ja emitido');
-await api('PATCH', `/users/${gerId}`, { permissoes: { ModoTeste: false } }, ADM);
+await api('PATCH', `/master/usuarios/${gerId}/permissoes`, { ModoTeste: false }, MAS);
 const antes4 = await contar(teste);
 const r4 = await api('POST', '/suppliers', { nome: 'Nao deve gravar', documento: '11.222.333/0001-81', telefone: '4133332222', categoria: 'Bebidas' }, GT);
 check('token de teste sem a permissao: 403 e modoTesteRevogado', r4.s === 403 && r4.j.modoTesteRevogado === true, r4);
 check('nada foi gravado no teste nem na producao', igual(await contar(teste), antes4) && igual(await contar(prod), ap), {});
 check('usuario ainda entra normalmente em producao (token comum)', (await api('GET', '/auth/me', null, GER0)).j.modoTeste === false);
-await api('PATCH', `/users/${gerId}`, { permissoes: { ModoTeste: true } }, ADM);
+await api('PATCH', `/master/usuarios/${gerId}/permissoes`, { ModoTeste: true }, MAS);
 
 // ---------- 6. Copia da producao ----------
 console.log('\n# 6. Copia da producao para o teste');
